@@ -189,6 +189,16 @@ function Para(el)
     end
   end
 
+  if #content == 1 and content[1].t == "Image" and content[1].identifier then
+    local img_id = content[1].identifier:match("^fig:(.+)$")
+    if img_id then
+      content[1].identifier = ""
+      table.insert(content[1].caption, 1, pandoc.Space())
+      table.insert(content[1].caption, 1, pandoc.Str("[[MEMO_FIG:" .. img_id .. "]]"))
+      return el
+    end
+  end
+
   local kind, label = extract_label_from_inlines(content, nil)
   if kind == "tbl" then
     table.insert(content, 1, pandoc.Space())

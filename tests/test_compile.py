@@ -552,3 +552,20 @@ def test_latex_to_omml_element_complex_expressions_and_cache_isolation() -> None
     first.clear()
     second = latex_to_omml_element(r"\frac{1}{2}", display=False)
     assert second.find(f".//{mq('f')}") is not None
+
+
+def test_get_pandoc_binary_prefers_pandoc_3_over_legacy_2(monkeypatch: pytest.MonkeyPatch) -> None:
+    from memo_docx import pandoc_runner
+
+    monkeypatch.delenv("MEMO_DOCX_PANDOC", raising=False)
+    monkeypatch.setattr(
+        pandoc_runner,
+        "_candidate_pandoc_binaries",
+        lambda: ["/usr/bin/pandoc", "/opt/venv/pypandoc/pandoc"],
+    )
+    monkeypatch.setattr(
+        pandoc_runner,
+        "_pandoc_version_tuple",
+        lambda path: (2, 17) if path == "/usr/bin/pandoc" else (3, 9),
+    )
+    assert pandoc_runner.get_pandoc_binary() == "/opt/venv/pypandoc/pandoc"

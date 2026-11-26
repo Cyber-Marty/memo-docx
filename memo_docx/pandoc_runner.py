@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +20,8 @@ from memo_docx.presets import CSL_DIR
 PANDOC_INPUT_FORMAT = (
     "markdown+tex_math_dollars+raw_attribute+fenced_divs+bracketed_spans+pipe_tables+table_captions"
 )
+MIN_PREFERRED_PANDOC_MAJOR = 3
+_PANDOC_VERSION_RE = re.compile(r"pandoc(?:\.exe)?\s+(\d+)\.(\d+)", re.IGNORECASE)
 
 CSL_ALIASES: dict[str, Path] = {
     "en-numeric": CSL_DIR / "memo-numeric-en.csl",
@@ -27,21 +30,73 @@ CSL_ALIASES: dict[str, Path] = {
 }
 
 
-def get_pandoc_binary() -> str:
-    """Return the path to an executable pandoc binary from PATH or pypandoc."""
-    found = shutil.which("pandoc")
-    if found:
-        return found
-    import pypandoc
+def _resolve_executable(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    resolved = shutil.which(raw)
+    if resolved:
+        return resolved
+    if Path(raw).is_file():
+        return str(Path(raw).resolve())
+    return None
 
-    pandoc_path = pypandoc.get_pandoc_path()
-    if pandoc_path:
-        resolved = shutil.which(pandoc_path)
-        if resolved:
-            return resolved
-        if Path(pandoc_path).exists():
-            return pandoc_path
-    raise FileNotFoundError("Could not locate a Pandoc executable via PATH or pypandoc.")
+
+@functools.lru_cache(maxsize=16)
+def _pandoc_version_tuple(binary: str) -> tuple[int, int] | None:
+    try:
+        proc = subprocess.run(
+            [binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    m = _PANDOC_VERSION_RE.search(proc.stdout.splitlines()[0] if proc.stdout else "")
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)))
+
+
+def _candidate_pandoc_binaries() -> list[str]:
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str | None) -> None:
+        resolved = _resolve_executable(raw)
+        if resolved and resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+
+    _add(os.environ.get("MEMO_DOCX_PANDOC"))
+    _add(shutil.which("pandoc"))
+    try:
+        import pypandoc
+
+        _add(pypandoc.get_pandoc_path())
+    except (ImportError, OSError):
+        pass
+    return candidates
+
+
+def get_pandoc_binary() -> str:
+    """Return an executable Pandoc binary, preferring Pandoc >= 3.0 over older system binaries."""
+    candidates = _candidate_pandoc_binaries()
+    if not candidates:
+        raise FileNotFoundError("Could not locate a Pandoc executable via PATH or pypandoc.")
+
+    env_override = _resolve_executable(os.environ.get("MEMO_DOCX_PANDOC"))
+    if env_override:
+        return env_override
+
+    for cand in candidates:
+        ver = _pandoc_version_tuple(cand)
+        if ver is not None and ver[0] >= MIN_PREFERRED_PANDOC_MAJOR:
+            return cand
+    return candidates[0]
 
 
 def resolve_csl_path(csl: str | Path | None) -> Path | None:

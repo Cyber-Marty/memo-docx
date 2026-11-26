@@ -20,11 +20,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install LibreOffice, Poppler, Pandoc, and CI font stack
+      - name: Install LibreOffice, Poppler, and CI font stack
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pandoc \
             libreoffice-writer \
             poppler-utils \
             fontconfig \
