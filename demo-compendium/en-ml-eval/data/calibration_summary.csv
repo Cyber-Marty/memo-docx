@@ -1,0 +1,6 @@
+metric,baseline,memo_docx,delta
+style_conformance,0.180,1.000,0.820
+direct_rpr_ratio,0.942,0.000,-0.942
+omml_validity,0.420,1.000,0.580
+booktabs_compliance,0.050,1.000,0.950
+lossless_comment_retention,0.350,1.000,0.650

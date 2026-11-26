@@ -1,0 +1,5 @@
+pipeline,style_pass_rate,omml_pass_rate,booktabs_pass_rate,median_latency_s,cost_usd
+Raw LLM Prompt,0.180,0.420,0.050,6.4,0.03
+Generic Office Skill,0.610,0.740,0.220,11.2,0.05
+Compile-Only Pandoc,0.920,0.960,0.340,4.8,0.02
+memo-docx (Full Gate),1.000,1.000,1.000,7.9,0.04

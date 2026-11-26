@@ -41,65 +41,13 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Lint with ruff
-        run: ruff check memo_docx tests
+        run: ruff check memo_docx scripts demo-compendium tests
 
       - name: Run pytest suite
         run: pytest
 
-      - name: Compile demos and generate visual QA artifacts
-        run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          from docx import Document
-          from memo_docx.presets import build_reference_docx, load_contract
-          from memo_docx.qa import validate_docx
-          from memo_docx.render import make_before_after_diff, render_and_inspect
-
-          out_dir = Path("ci-artifacts/visual")
-          out_dir.mkdir(parents=True, exist_ok=True)
-          contract = load_contract("monograph")
-
-          # Optional end-to-end demo compilation/remediation when examples and CLI are present.
-          demo_mds = sorted(Path("examples").glob("*.md")) if Path("examples").is_dir() else []
-          if demo_mds:
-              try:
-                  from memo_docx.compiler import compile_markdown_to_docx
-                  from memo_docx.models import CompileOptions
-
-                  for md in demo_mds:
-                      compiled = out_dir / f"{md.stem}.docx"
-                      compile_markdown_to_docx(CompileOptions(input_md=md, output_docx=compiled))
-                      qa = validate_docx(compiled, contract)
-                      (out_dir / f"{md.stem}.qa.json").write_text(qa.to_json(), encoding="utf-8")
-                      render_and_inspect(compiled, out_dir / md.stem, contract, dpi=150)
-                      assert qa.passed, f"Demo QA failed for {md.name}: {qa.to_json()}"
-              except ImportError:
-                  pass
-
-          # Always emit deterministic before/after visual diff artifacts for CI inspection.
-          before_docx = out_dir / "baseline.docx"
-          raw_doc = Document()
-          raw_doc.add_paragraph("Unformatted Baseline Memo")
-          raw_doc.add_paragraph("Body paragraph without monochrome contract or heading hierarchy.")
-          raw_doc.save(str(before_docx))
-
-          after_docx = out_dir / "monograph-sample.docx"
-          build_reference_docx(contract, after_docx, header_title="memo-docx Visual CI")
-          after_doc = Document(str(after_docx))
-          after_doc.add_heading("1. Visual CI Verification", level=1)
-          after_doc.add_paragraph("Rendered under Liberation Serif, STIX Two Math, and Noto Serif CJK SC.")
-          after_doc.save(str(after_docx))
-
-          qa_report = validate_docx(after_docx, contract)
-          (out_dir / "smoke-qa.json").write_text(qa_report.to_json(), encoding="utf-8")
-          assert qa_report.passed, f"Smoke QA failed: {qa_report.to_json()}"
-
-          diff_report = make_before_after_diff(before_docx, after_docx, out_dir / "diff", contract, dpi=150)
-          (out_dir / "diff-report.json").write_text(
-              json.dumps(diff_report.to_dict(), indent=2), encoding="utf-8"
-          )
-          PY
+      - name: Run EN and ZH demo compendiums with visual diffs
+        run: python demo-compendium/run_demos.py --render --out-dir ci-artifacts/visual
 
       - name: Upload visual QA and diff artifacts
         if: always()
@@ -120,5 +68,6 @@ jobs:
       - name: Build Docker visual CI image
         run: docker build -f docker/Dockerfile -t memo-docx-visual-ci:ci .
 
-      - name: Run pytest inside Docker visual CI image
-        run: docker run --rm memo-docx-visual-ci:ci pytest
+      - name: Run pytest and demo compendiums inside Docker visual CI image
+        run: |
+          docker run --rm memo-docx-visual-ci:ci sh -c "pytest && python demo-compendium/run_demos.py --render --out-dir /tmp/demo-out"
