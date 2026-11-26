@@ -546,14 +546,58 @@ def _check_style_direct_fmt_ratio(ctx: QaContext) -> list[QaFinding]:
     return []
 
 
+_REVISION_HISTORY_TAGS = frozenset(
+    {
+        wq("rPrChange"),
+        wq("pPrChange"),
+        wq("tblPrChange"),
+        wq("tcPrChange"),
+        wq("sectPrChange"),
+        wq("del"),
+    }
+)
+
+
+def _preexisting_ins_ids(ctx: QaContext) -> frozenset[str]:
+    if ctx.original_parsed_xml is None:
+        return frozenset()
+    orig_doc = ctx.original_parsed_xml.get("word/document.xml")
+    if orig_doc is None:
+        return frozenset()
+    return frozenset(
+        ins_id
+        for ins in orig_doc.findall(f".//{wq('ins')}")
+        if (ins_id := ins.get(wq("id"))) is not None
+    )
+
+
+def _in_historical_or_preserved_revision(
+    el: etree._Element,
+    preexisting_ins: frozenset[str],
+) -> bool:
+    cur = el.getparent()
+    while cur is not None:
+        if cur.tag in _REVISION_HISTORY_TAGS:
+            return True
+        if cur.tag == wq("ins") and cur.get(wq("id")) in preexisting_ins:
+            return True
+        cur = cur.getparent()
+    return False
+
+
 def _check_monochrome_zero_shd(ctx: QaContext) -> list[QaFinding]:
     if not ctx.contract.monochrome:
         return []
+    preexisting_ins = _preexisting_ins_ids(ctx)
     findings: list[QaFinding] = []
     for entry, root in sorted(ctx.parsed_xml.items()):
         if not ACTIVE_STYLE_PART_RE.match(entry):
             continue
-        shds = root.findall(f".//{wq('shd')}")
+        shds = [
+            el
+            for el in root.findall(f".//{wq('shd')}")
+            if not _in_historical_or_preserved_revision(el, preexisting_ins)
+        ]
         if shds:
             findings.append(
                 QaFinding(
@@ -571,6 +615,7 @@ def _check_monochrome_all_black(ctx: QaContext) -> list[QaFinding]:
     if not ctx.contract.monochrome:
         return []
     expected = ctx.contract.text_color_hex.upper()
+    preexisting_ins = _preexisting_ins_ids(ctx)
     findings: list[QaFinding] = []
 
     for entry, root in sorted(ctx.parsed_xml.items()):
@@ -579,6 +624,8 @@ def _check_monochrome_all_black(ctx: QaContext) -> list[QaFinding]:
         bad_colors: list[str] = []
 
         for col in root.findall(f".//{wq('color')}"):
+            if _in_historical_or_preserved_revision(col, preexisting_ins):
+                continue
             val = col.get(wq("val"))
             theme = col.get(wq("themeColor"))
             if theme is not None:
@@ -588,6 +635,8 @@ def _check_monochrome_all_black(ctx: QaContext) -> list[QaFinding]:
 
         for grp_name in ("tblBorders", "tcBorders", "pBdr", "pgBorders"):
             for grp in root.findall(f".//{wq(grp_name)}"):
+                if _in_historical_or_preserved_revision(grp, preexisting_ins):
+                    continue
                 for edge in grp:
                     if not _is_active_border(edge):
                         continue
@@ -1078,6 +1127,19 @@ def _compute_stats(ctx: QaContext, findings: list[QaFinding]) -> dict[str, int |
         "errors": sum(1 for f in findings if f.severity == QaSeverity.ERROR),
         "warnings": sum(1 for f in findings if f.severity == QaSeverity.WARNING),
     }
+
+
+class QaValidationError(RuntimeError):
+    """Raised when an automatic QA gate fails on a compiled or remediated .docx."""
+
+    def __init__(self, report: QaReport) -> None:
+        self.report = report
+        err_summary = "; ".join(
+            f"{f.rule_id} ({f.location}): {f.message}"
+            for f in report.findings
+            if f.severity == QaSeverity.ERROR
+        )
+        super().__init__(f"QA failed for {report.target}: {err_summary}")
 
 
 def validate_docx(

@@ -16,6 +16,7 @@ from memo_docx.presets import (
     get_reference_docx_path,
     load_contract,
 )
+from memo_docx.qa import QaValidationError, validate_docx
 
 
 def compile_memo(options: CompileOptions) -> dict[str, object]:
@@ -90,10 +91,18 @@ def compile_memo(options: CompileOptions) -> dict[str, object]:
         if tmp_out.exists():
             tmp_out.unlink(missing_ok=True)
 
+    qa_dict: dict[str, object] | None = None
+    if options.run_qa:
+        qa_report = validate_docx(options.output_docx, contract)
+        qa_dict = qa_report.to_dict()
+        if not qa_report.passed:
+            raise QaValidationError(qa_report)
+
     return {
         "output_docx": str(options.output_docx),
         "preset": contract.name,
         "counts": counts,
         "csl": str(csl_path) if csl_path is not None else None,
         "toc": options.include_toc,
+        "qa": qa_dict,
     }

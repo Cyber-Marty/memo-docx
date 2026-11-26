@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import re
-import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -15,7 +14,7 @@ from typing import Iterable
 
 from lxml import etree
 
-from memo_docx.models import HeadingSpec, RemediateOptions, StyleContract
+from memo_docx.models import HeadingSpec, RemediateOptions, StyleContract, cm_to_dxa
 from memo_docx.ooxml import (
     M_NS,
     R_NS,
@@ -37,7 +36,9 @@ from memo_docx.ooxml import (
     wq,
     xmlq,
 )
+from memo_docx.pandoc_runner import get_pandoc_binary
 from memo_docx.presets import load_contract
+from memo_docx.qa import QaValidationError, validate_docx
 
 etree.register_namespace("w", W_NS)
 etree.register_namespace("m", M_NS)
@@ -602,21 +603,6 @@ def _is_plain_text_run(el: etree._Element) -> bool:
     return has_t
 
 
-def _find_pandoc() -> str:
-    try:
-        import pypandoc
-
-        path = pypandoc.get_pandoc_path()
-        if path:
-            return str(path)
-    except (ImportError, OSError):
-        pass
-    which = shutil.which("pandoc")
-    if which:
-        return which
-    raise RuntimeError("Pandoc executable not found. Install pypandoc-binary or pandoc.")
-
-
 def _convert_latex_batch(items: list[tuple[str, bool]]) -> dict[tuple[str, bool], etree._Element]:
     """Convert unique (latex, is_display) expressions into OOXML OMML via one Pandoc call."""
     unique: list[tuple[str, bool]] = list(dict.fromkeys(items))
@@ -632,7 +618,7 @@ def _convert_latex_batch(items: list[tuple[str, bool]]) -> dict[tuple[str, bool]
         else:
             blocks.append(f"A ${cleaned}$ B")
 
-    pandoc_bin = _find_pandoc()
+    pandoc_bin = get_pandoc_binary()
     with tempfile.TemporaryDirectory(prefix="memo_docx_math_") as td:
         md_path = Path(td) / "math.md"
         docx_path = Path(td) / "math.docx"
@@ -832,6 +818,39 @@ def _is_inside_protected_revision(el: etree._Element, revisions: _RevisionTracke
     return False
 
 
+def _rescale_equation_layout_table(tbl: etree._Element, contract: StyleContract) -> None:
+    """Align a borderless 1x2 equation layout table's grid widths to the contract content width."""
+    total_dxa = contract.page.content_width_dxa
+    num_dxa = cm_to_dxa(contract.equation_num_width_cm)
+    eq_dxa = max(total_dxa - num_dxa, 1000)
+    widths = (eq_dxa, total_dxa - eq_dxa)
+
+    tblpr = get_or_add(tbl, wq("tblPr"), insert_first=True)
+    tblw = get_or_add(tblpr, wq("tblW"))
+    tblw.set(wq("w"), str(total_dxa))
+    tblw.set(wq("type"), "dxa")
+    layout = get_or_add(tblpr, wq("tblLayout"))
+    layout.set(wq("type"), "fixed")
+
+    tbl_grid = tbl.find(wq("tblGrid"))
+    if tbl_grid is None:
+        tbl_grid = etree.Element(wq("tblGrid"))
+        tblpr.addnext(tbl_grid)
+    for gc in list(tbl_grid):
+        tbl_grid.remove(gc)
+    for w_dxa in widths:
+        gc = etree.SubElement(tbl_grid, wq("gridCol"))
+        gc.set(wq("w"), str(w_dxa))
+
+    row = tbl.find(wq("tr"))
+    if row is not None:
+        for tc, w_dxa in zip(row.findall(wq("tc")), widths):
+            tcpr = get_or_add(tc, wq("tcPr"), insert_first=True)
+            tcw = get_or_add(tcpr, wq("tcW"), insert_first=True)
+            tcw.set(wq("w"), str(w_dxa))
+            tcw.set(wq("type"), "dxa")
+
+
 def _normalize_tables(
     doc_root: etree._Element,
     contract: StyleContract,
@@ -840,6 +859,7 @@ def _normalize_tables(
     converted = 0
     for tbl in doc_root.findall(f".//{wq('tbl')}"):
         if is_equation_layout_table(tbl):
+            _rescale_equation_layout_table(tbl, contract)
             continue
         before = etree.tostring(tbl, method="c14n2")
         if revisions.enabled:
@@ -1024,6 +1044,17 @@ def remediate_docx(options: RemediateOptions) -> dict[str, object]:
 
         pack_docx_atomic(staging, options.output_docx)
 
+    qa_dict: dict[str, object] | None = None
+    if options.run_qa:
+        qa_report = validate_docx(
+            options.output_docx,
+            contract,
+            original_docx=options.input_docx,
+        )
+        qa_dict = qa_report.to_dict()
+        if not qa_report.passed:
+            raise QaValidationError(qa_report)
+
     return {
         "headings_promoted": headings_promoted,
         "direct_rpr_cleaned": direct_rpr_cleaned,
@@ -1032,4 +1063,5 @@ def remediate_docx(options: RemediateOptions) -> dict[str, object]:
         "omath_normalized": omath_normalized,
         "revisions_added": revisions_added,
         "redline": options.redline,
+        "qa": qa_dict,
     }
