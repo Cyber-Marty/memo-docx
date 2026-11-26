@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" default-locale="zh-CN">
+  <info>
+    <title>Memo GB/T 7714-2015 Numeric (Chinese)</title>
+    <id>http://memo-docx.local/styles/memo-gbt7714-numeric</id>
+    <category citation-format="numeric"/>
+    <category field="generic-base"/>
+    <updated>2026-01-01T00:00:00+00:00</updated>
+  </info>
+
+  <locale xml:lang="zh-CN">
+    <terms>
+      <term name="et-al">等</term>
+      <term name="and">和</term>
+      <term name="page-range-delimiter">-</term>
+    </terms>
+  </locale>
+
+  <macro name="author">
+    <names variable="author">
+      <name name-as-sort-order="all" sort-separator=" " et-al-min="4" et-al-use-first="3" delimiter=", " initialize-with=" "/>
+      <substitute>
+        <names variable="editor"/>
+      </substitute>
+    </names>
+  </macro>
+
+  <macro name="type-code">
+    <choose>
+      <if type="article-journal">
+        <text value="J"/>
+      </if>
+      <else-if type="paper-conference">
+        <text value="C"/>
+      </else-if>
+      <else-if type="book chapter" match="any">
+        <text value="M"/>
+      </else-if>
+      <else-if type="thesis">
+        <text value="D"/>
+      </else-if>
+      <else-if type="report">
+        <text value="R"/>
+      </else-if>
+      <else-if type="webpage post-weblog" match="any">
+        <text value="EB/OL"/>
+      </else-if>
+      <else>
+        <text value="Z"/>
+      </else>
+    </choose>
+  </macro>
+
+  <macro name="year">
+    <date variable="issued">
+      <date-part name="year"/>
+    </date>
+  </macro>
+
+  <macro name="title-with-code">
+    <text variable="title"/>
+    <text macro="type-code" prefix="[" suffix="]"/>
+  </macro>
+
+  <macro name="publication">
+    <choose>
+      <if type="article-journal">
+        <group delimiter=", ">
+          <text variable="container-title"/>
+          <text macro="year"/>
+          <group>
+            <text variable="volume"/>
+            <text variable="issue" prefix="(" suffix=")"/>
+            <text variable="page" prefix=": "/>
+          </group>
+        </group>
+      </if>
+      <else-if type="paper-conference">
+        <group delimiter=", ">
+          <text variable="container-title"/>
+          <text macro="year"/>
+          <text variable="page"/>
+        </group>
+      </else-if>
+      <else-if type="book chapter" match="any">
+        <group delimiter=": ">
+          <text variable="publisher-place"/>
+          <group delimiter=", ">
+            <text variable="publisher"/>
+            <text macro="year"/>
+          </group>
+        </group>
+        <text variable="page" prefix=": "/>
+      </else-if>
+      <else>
+        <group delimiter=", ">
+          <text variable="publisher"/>
+          <text macro="year"/>
+          <text variable="URL"/>
+        </group>
+      </else>
+    </choose>
+  </macro>
+
+  <citation collapse="citation-number">
+    <sort>
+      <key variable="citation-number"/>
+    </sort>
+    <layout prefix="[" suffix="]" delimiter=", ">
+      <text variable="citation-number"/>
+    </layout>
+  </citation>
+
+  <bibliography entry-spacing="0" second-field-align="flush">
+    <layout suffix=".">
+      <text variable="citation-number" prefix="[" suffix="] "/>
+      <group delimiter=". ">
+        <text macro="author"/>
+        <text macro="title-with-code"/>
+        <text macro="publication"/>
+      </group>
+    </layout>
+  </bibliography>
+</style>
