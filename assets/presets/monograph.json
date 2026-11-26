@@ -1,0 +1,78 @@
+{
+  "name": "monograph",
+  "description": "Full Pure Monochrome Academic Research Specification (A4, 16.2 cm content width, Times New Roman + SimSun + Cambria Math).",
+  "monochrome": true,
+  "text_color_hex": "000000",
+  "body_size_pt": 10.5,
+  "body_line_spacing": 1.25,
+  "body_space_after_pt": 4.0,
+  "title_size_pt": 16.0,
+  "subtitle_size_pt": 10.5,
+  "abstract_size_pt": 9.5,
+  "caption_size_pt": 9.5,
+  "note_size_pt": 8.5,
+  "header_size_pt": 8.5,
+  "footer_size_pt": 9.0,
+  "equation_num_width_cm": 2.1,
+  "max_direct_rpr_ratio": 0.25,
+  "page": {
+    "width_cm": 21.0,
+    "height_cm": 29.7,
+    "top_margin_cm": 2.2,
+    "bottom_margin_cm": 2.2,
+    "left_margin_cm": 2.4,
+    "right_margin_cm": 2.4,
+    "header_distance_cm": 1.2,
+    "footer_distance_cm": 1.2,
+    "different_first_page": true
+  },
+  "fonts": {
+    "latin": "Times New Roman",
+    "east_asia": "宋体",
+    "math": "Cambria Math",
+    "mono": "Times New Roman",
+    "ci_latin_fallback": "Liberation Serif",
+    "ci_east_asia_fallback": "Noto Serif CJK SC",
+    "ci_math_fallback": "STIX Two Math"
+  },
+  "booktabs": {
+    "top_rule_eighth_pt": 12,
+    "mid_rule_eighth_pt": 6,
+    "bottom_rule_eighth_pt": 12,
+    "header_font_pt": 8.5,
+    "body_font_pt": 8.5,
+    "cell_pad_tb_dxa": 45,
+    "cell_pad_lr_dxa": 55,
+    "forbid_vertical_rules": true,
+    "forbid_shading": true,
+    "repeat_header_row": true,
+    "cant_split_rows": true
+  },
+  "h1": {
+    "size_pt": 13.5,
+    "bold": true,
+    "italic": false,
+    "space_before_pt": 12.0,
+    "space_after_pt": 5.0,
+    "line_spacing": 1.2,
+    "bottom_border_eighth_pt": 6
+  },
+  "h2": {
+    "size_pt": 11.5,
+    "bold": true,
+    "italic": false,
+    "space_before_pt": 9.0,
+    "space_after_pt": 3.5,
+    "line_spacing": 1.2,
+    "bottom_border_eighth_pt": null
+  },
+  "h3": {
+    "size_pt": 10.5,
+    "bold": true,
+    "italic": false,
+    "space_before_pt": 6.0,
+    "space_after_pt": 2.5,
+    "line_spacing": 1.2,
+    "bottom_border_eighth_pt": null
+  }
+}
