@@ -257,7 +257,7 @@ def build_bookmark_pair(bm_id: int, name: str) -> tuple[etree._Element, etree._E
 
 
 def is_equation_layout_table(tbl: etree._Element) -> bool:
-    """Detect a 1-row, 2-column display-equation layout table containing an oMathPara."""
+    """Detect a 1-row, 2-column display-equation layout table containing an oMathPara or oMath."""
     rows = tbl.findall(wq("tr"))
     if len(rows) != 1:
         return False
@@ -302,7 +302,6 @@ def _set_cell_borders(
 
 
 def _infer_col_widths_dxa(tbl: etree._Element, target_total_dxa: int, ncols: int) -> list[int]:
-    """Derive proportional column widths that sum exactly to target_total_dxa."""
     if ncols <= 0:
         return []
     existing: list[int] = []
@@ -485,7 +484,7 @@ def normalize_omath_element(
     color_hex: str = "000000",
     size_pt: float = 10.5,
 ) -> None:
-    """Enforce Cambria Math + EastAsia font, zero empty math slots, and black color on an oMath."""
+    """Normalize math fonts, zero empty math slots, and text color on an oMath element."""
     sz_half = pt_to_half_pt(size_pt)
 
     for tag in ("sSub", "sSup", "sSubSup"):
@@ -555,20 +554,23 @@ def _fill_empty_math_slot(
 def normalize_display_math_spacing(doc_root: etree._Element) -> None:
     """Ensure every paragraph hosting an m:oMathPara uses single line spacing (w:line=240)."""
     for omp in doc_root.findall(f".//{mq('oMathPara')}"):
-        parent = omp.getparent()
-        if parent is not None and parent.tag == wq("p"):
-            ppr = get_or_add(parent, wq("pPr"), insert_first=True)
+        cur = omp.getparent()
+        while cur is not None and cur.tag != wq("p"):
+            cur = cur.getparent()
+        if cur is not None:
+            ppr = get_or_add(cur, wq("pPr"), insert_first=True)
             sp = get_or_add(ppr, wq("spacing"))
             sp.set(wq("line"), "240")
             sp.set(wq("lineRule"), "auto")
 
 
 def sweep_monochrome_part(root: etree._Element, color_hex: str = "000000") -> None:
-    """Strip all w:shd elements and coerce text/border colors to color_hex."""
-    for shd in list(root.findall(f".//{wq('shd')}")):
-        parent = shd.getparent()
-        if parent is not None:
-            parent.remove(shd)
+    """Strip w:shd and w:highlight elements and coerce text/border colors to color_hex."""
+    for tag in (wq("shd"), wq("highlight")):
+        for el in list(root.findall(f".//{tag}")):
+            parent = el.getparent()
+            if parent is not None:
+                parent.remove(el)
     for col in root.findall(f".//{wq('color')}"):
         col.set(wq("val"), color_hex.upper())
         col.attrib.pop(wq("themeColor"), None)
@@ -836,6 +838,36 @@ def ensure_style_definitions(styles_root: etree._Element, contract: StyleContrac
             size_pt=max(contract.body_size_pt - 0.5, 8.5),
             color_hex=contract.text_color_hex,
         )
+
+    # Omit outlineLvl so Word's `TOC \u` field does not index its own heading.
+    toc_hdr = _upsert_style(styles_root, "TOCHeading", "TOC Heading", based_on="Normal", next_style="Normal")
+    th_ppr = get_or_add(toc_hdr, wq("pPr"))
+    if th_ppr.find(wq("keepNext")) is None:
+        etree.SubElement(th_ppr, wq("keepNext"))
+    if th_ppr.find(wq("keepLines")) is None:
+        etree.SubElement(th_ppr, wq("keepLines"))
+    set_p_spacing(
+        th_ppr,
+        before_pt=contract.h1.space_before_pt,
+        after_pt=contract.h1.space_after_pt,
+        line_multiple=contract.h1.line_spacing,
+    )
+    if contract.h1.bottom_border_eighth_pt is not None:
+        set_p_border(th_ppr, "bottom", contract.h1.bottom_border_eighth_pt, contract.text_color_hex, space_pt=3)
+    set_run_props(
+        get_or_add(toc_hdr, wq("rPr")),
+        contract.fonts,
+        size_pt=contract.h1.size_pt,
+        bold=True,
+        color_hex=contract.text_color_hex,
+    )
+
+    cap_fig = _upsert_style(styles_root, "CaptionedFigure", "Captioned Figure", based_on="Normal", qformat=False)
+    cf_ppr = get_or_add(cap_fig, wq("pPr"))
+    get_or_add(cf_ppr, wq("jc")).set(wq("val"), "center")
+    if cf_ppr.find(wq("keepNext")) is None:
+        etree.SubElement(cf_ppr, wq("keepNext"))
+    set_p_spacing(cf_ppr, before_pt=6.0, after_pt=2.0, line_multiple=1.0)
 
     if contract.monochrome:
         sweep_monochrome_part(styles_root, contract.text_color_hex)

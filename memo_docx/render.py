@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import shutil
@@ -156,12 +157,7 @@ def _render_via_libreoffice(docx_path: Path, pdf_path: Path, timeout_sec: int) -
 def _can_use_word_com() -> bool:
     if sys.platform != "win32":
         return False
-    try:
-        import win32com.client  # noqa: F401
-
-        return True
-    except ImportError:
-        return False
+    return importlib.util.find_spec("win32com.client") is not None
 
 
 def _render_via_word_com(docx_path: Path, pdf_path: Path) -> str:

@@ -35,32 +35,31 @@ def _all_text(root) -> str:
 
 
 def _field_instructions_and_cached(root) -> list[tuple[str, str]]:
-    """Extract (instr, cached_text) pairs from complex Word fields in document order."""
+    """Extract (instr, cached_text) pairs from complex Word fields in document order (including multi-paragraph fields like TOC)."""
     fields: list[tuple[str, str]] = []
-    for p in root.findall(f".//{wq('p')}"):
-        state: str | None = None
-        instr_parts: list[str] = []
-        val_parts: list[str] = []
-        for run in p.findall(wq("r")):
-            fc = run.find(wq("fldChar"))
-            if fc is not None:
-                ftype = fc.get(wq("fldCharType"))
-                if ftype == "begin":
-                    state = "instr"
-                    instr_parts = []
-                    val_parts = []
-                elif ftype == "separate" and state == "instr":
-                    state = "val"
-                elif ftype == "end" and state is not None:
-                    fields.append(("".join(instr_parts).strip(), "".join(val_parts)))
-                    state = None
-                continue
-            if state == "instr":
-                for it in run.findall(wq("instrText")):
-                    instr_parts.append(it.text or "")
-            elif state == "val":
-                for t in run.findall(wq("t")):
-                    val_parts.append(t.text or "")
+    state: str | None = None
+    instr_parts: list[str] = []
+    val_parts: list[str] = []
+    for run in root.findall(f".//{wq('r')}"):
+        fc = run.find(wq("fldChar"))
+        if fc is not None:
+            ftype = fc.get(wq("fldCharType"))
+            if ftype == "begin":
+                state = "instr"
+                instr_parts = []
+                val_parts = []
+            elif ftype == "separate" and state == "instr":
+                state = "val"
+            elif ftype == "end" and state is not None:
+                fields.append(("".join(instr_parts).strip(), "".join(val_parts)))
+                state = None
+            continue
+        if state == "instr":
+            for it in run.findall(wq("instrText")):
+                instr_parts.append(it.text or "")
+        elif state == "val":
+            for t in run.findall(wq("t")):
+                val_parts.append(t.text or "")
     return fields
 
 

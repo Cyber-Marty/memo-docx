@@ -101,8 +101,6 @@ class _RunSlice:
 
 
 class _RevisionTracker:
-    """Allocates non-colliding revision IDs and emits valid OOXML tracked changes."""
-
     def __init__(self, doc_root: etree._Element, *, enabled: bool, author: str) -> None:
         self.enabled = enabled
         self.author = author
@@ -604,7 +602,6 @@ def _is_plain_text_run(el: etree._Element) -> bool:
 
 
 def _convert_latex_batch(items: list[tuple[str, bool]]) -> dict[tuple[str, bool], etree._Element]:
-    """Convert unique (latex, is_display) expressions into OOXML OMML via one Pandoc call."""
     unique: list[tuple[str, bool]] = list(dict.fromkeys(items))
     if not unique:
         return {}
@@ -819,7 +816,6 @@ def _is_inside_protected_revision(el: etree._Element, revisions: _RevisionTracke
 
 
 def _rescale_equation_layout_table(tbl: etree._Element, contract: StyleContract) -> None:
-    """Align a borderless 1x2 equation layout table's grid widths to the contract content width."""
     total_dxa = contract.page.content_width_dxa
     num_dxa = cm_to_dxa(contract.equation_num_width_cm)
     eq_dxa = max(total_dxa - num_dxa, 1000)
@@ -902,10 +898,6 @@ def _normalize_all_omath(
             grandparent = parent.getparent()
             if grandparent is not None and grandparent.tag == wq("p"):
                 revisions.snapshot_ppr(grandparent)
-                ppr = get_or_add(grandparent, wq("pPr"), insert_first=True)
-                sp = get_or_add(ppr, wq("spacing"))
-                sp.set(wq("line"), "240")
-                sp.set(wq("lineRule"), "auto")
 
     normalize_display_math_spacing(doc_root)
     return count
@@ -916,7 +908,6 @@ def _sweep_monochrome_document(
     color_hex: str,
     revisions: _RevisionTracker,
 ) -> None:
-    """Monochrome sweep for document.xml that leaves revision subtrees intact."""
     target_hex = color_hex.upper()
 
     for tag in (wq("shd"), wq("highlight")):
@@ -963,14 +954,6 @@ def _sweep_monochrome_document(
                 if val and val not in ("nil", "none"):
                     edge.set(wq("color"), target_hex)
                     edge.attrib.pop(wq("themeColor"), None)
-
-
-def _sweep_monochrome_header_footer(part_root: etree._Element, color_hex: str) -> None:
-    sweep_monochrome_part(part_root, color_hex)
-    for hl in list(part_root.findall(f".//{wq('highlight')}")):
-        parent = hl.getparent()
-        if parent is not None:
-            parent.remove(hl)
 
 
 def remediate_docx(options: RemediateOptions) -> dict[str, object]:
@@ -1039,7 +1022,7 @@ def remediate_docx(options: RemediateOptions) -> dict[str, object]:
             for pattern in ("header*.xml", "footer*.xml"):
                 for part_path in sorted(word_dir.glob(pattern)):
                     part_root = parse_xml_bytes(part_path.read_bytes())
-                    _sweep_monochrome_header_footer(part_root, contract.text_color_hex)
+                    sweep_monochrome_part(part_root, contract.text_color_hex)
                     part_path.write_bytes(serialize_xml(part_root))
 
         pack_docx_atomic(staging, options.output_docx)

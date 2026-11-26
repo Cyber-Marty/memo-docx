@@ -285,7 +285,10 @@ def _render_csv_table(
     if directive.note:
         note_body = directive.note.strip()
         if not re.match(r"^(?:\*\*)?(?:Note|注)(?:\*\*)?\s*[:：]", note_body, flags=re.IGNORECASE):
-            note_body = f"**Note**: {note_body}"
+            if re.search(r"[\u4e00-\u9fff]", note_body):
+                note_body = f"**注**：{note_body}"
+            else:
+                note_body = f"**Note**: {note_body}"
         blocks.append(f'::: {{custom-style="TableNote"}}\n{note_body}\n:::')
 
     return "\n\n".join(blocks)

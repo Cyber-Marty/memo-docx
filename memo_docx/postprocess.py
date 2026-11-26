@@ -73,8 +73,6 @@ _FRONT_MATTER_STYLES = frozenset(
 
 
 class _BookmarkRegistry:
-    """Allocates collision-free Word bookmark IDs/names and tracks cached cross-reference labels."""
-
     def __init__(self, doc_root: etree._Element) -> None:
         max_id = 0
         used_names: set[str] = set()
@@ -167,7 +165,6 @@ def _rpr_key(run: etree._Element) -> bytes:
 
 
 def _coalesce_adjacent_text_runs(p: etree._Element) -> None:
-    """Merge consecutive plain text runs with identical rPr so markers split across runs stay intact."""
     children = list(p)
     idx = 0
     while idx < len(children) - 1:
@@ -190,8 +187,8 @@ def _coalesce_adjacent_text_runs(p: etree._Element) -> None:
 
 
 def _strip_leading_regex_from_runs(p: etree._Element, pattern: re.Pattern[str]) -> None:
-    """Strip a leading pattern from the leading text runs of a paragraph while keeping inline math/styles."""
     _coalesce_adjacent_text_runs(p)
+    lead_runs: list[tuple[etree._Element, etree._Element, str]] = []
     for child in list(p):
         if child.tag == wq("pPr"):
             continue
@@ -200,24 +197,39 @@ def _strip_leading_regex_from_runs(p: etree._Element, pattern: re.Pattern[str]) 
         t = child.find(wq("t"))
         if t is None:
             continue
-        txt = t.text or ""
-        if not txt.strip():
+        lead_runs.append((child, t, t.text or ""))
+
+    if not lead_runs:
+        return
+
+    combined = "".join(txt for _, _, txt in lead_runs)
+    lead_ws = len(combined) - len(combined.lstrip())
+    m = pattern.match(combined[lead_ws:])
+    if not m:
+        return
+
+    cut = lead_ws + m.end()
+    while cut < len(combined) and combined[cut].isspace():
+        cut += 1
+
+    remaining_cut = cut
+    for child, t, txt in lead_runs:
+        if remaining_cut <= 0:
+            break
+        if len(txt) <= remaining_cut:
+            remaining_cut -= len(txt)
             p.remove(child)
-            continue
-        new_txt = pattern.sub("", txt, count=1).lstrip()
-        if new_txt:
+        else:
+            new_txt = txt[remaining_cut:]
+            remaining_cut = 0
             t.text = new_txt
             if new_txt[0].isspace() or new_txt[-1].isspace():
                 t.set(xmlq("space"), "preserve")
             else:
                 t.attrib.pop(xmlq("space"), None)
-        else:
-            p.remove(child)
-        break
 
 
 def _strip_marker_from_runs(p: etree._Element, pattern: re.Pattern[str]) -> str | None:
-    """Find and remove the first marker matching pattern across runs, returning captured label id."""
     _coalesce_adjacent_text_runs(p)
     for child in list(p):
         if not _is_plain_text_run(child):
@@ -497,58 +509,25 @@ def _replace_cross_references(doc_root: etree._Element, registry: _BookmarkRegis
     return ref_count
 
 
-def _ensure_extra_styles(styles_root: etree._Element, contract: StyleContract) -> None:
-    """Ensure TOCHeading (without outlineLvl) and CaptionedFigure exist in word/styles.xml."""
-    existing = {st.get(wq("styleId")): st for st in styles_root.findall(wq("style"))}
-
-    if "TOCHeading" not in existing:
-        st = etree.SubElement(styles_root, wq("style"))
-        st.set(wq("type"), "paragraph")
-        st.set(wq("styleId"), "TOCHeading")
-        etree.SubElement(st, wq("name")).set(wq("val"), "TOC Heading")
-        etree.SubElement(st, wq("basedOn")).set(wq("val"), "Normal")
-        etree.SubElement(st, wq("next")).set(wq("val"), "Normal")
-        etree.SubElement(st, wq("qFormat"))
-        ppr = etree.SubElement(st, wq("pPr"))
-        etree.SubElement(ppr, wq("keepNext"))
-        etree.SubElement(ppr, wq("keepLines"))
-        set_p_spacing(
-            ppr,
-            before_pt=contract.h1.space_before_pt,
-            after_pt=contract.h1.space_after_pt,
-            line_multiple=contract.h1.line_spacing,
-        )
-        rpr = etree.SubElement(st, wq("rPr"))
-        set_run_props(
-            rpr,
-            contract.fonts,
-            size_pt=contract.h1.size_pt,
-            bold=True,
-            color_hex=contract.text_color_hex,
-        )
-
-    if "CaptionedFigure" not in existing:
-        st = etree.SubElement(styles_root, wq("style"))
-        st.set(wq("type"), "paragraph")
-        st.set(wq("styleId"), "CaptionedFigure")
-        etree.SubElement(st, wq("name")).set(wq("val"), "Captioned Figure")
-        etree.SubElement(st, wq("basedOn")).set(wq("val"), "Normal")
-        ppr = etree.SubElement(st, wq("pPr"))
-        etree.SubElement(ppr, wq("jc")).set(wq("val"), "center")
-        etree.SubElement(ppr, wq("keepNext"))
-        set_p_spacing(ppr, before_pt=6.0, after_pt=2.0, line_multiple=1.0)
-
-
 def _insert_toc(body: etree._Element, toc_depth: int) -> int:
     depth = max(1, min(toc_depth, 9))
     insert_idx: int | None = None
     has_cjk_heading = False
+    heading_entries: list[tuple[int, str]] = []
 
     for pos, el in enumerate(body):
-        if el.tag == wq("p") and _paragraph_style(el) == "Heading1":
-            if _CJK_RE.search(_paragraph_text(el)):
+        if el.tag != wq("p"):
+            continue
+        pstyle = _paragraph_style(el) or ""
+        m_lvl = re.fullmatch(r"Heading([1-9])", pstyle)
+        if m_lvl:
+            lvl = int(m_lvl.group(1))
+            htxt = _paragraph_text(el).strip()
+            if _CJK_RE.search(htxt):
                 has_cjk_heading = True
-            if insert_idx is None:
+            if lvl <= depth and htxt:
+                heading_entries.append((lvl, htxt))
+            if lvl == 1 and insert_idx is None:
                 back = pos
                 while back > 0 and body[back - 1].tag == wq("bookmarkStart"):
                     back -= 1
@@ -569,22 +548,46 @@ def _insert_toc(body: etree._Element, toc_depth: int) -> int:
     _set_paragraph_style(heading_p, "TOCHeading")
     heading_p.append(_make_text_run("目录" if has_cjk_heading else "Contents"))
 
-    toc_p = etree.Element(wq("p"))
-    _set_paragraph_style(toc_p, "Normal")
-    for run in build_complex_field_runs(
-        f'TOC \\o "1-{depth}" \\h \\z \\u',
-        cached_text="Right-click and select Update Field to populate table of contents.",
-        dirty=True,
-    ):
-        toc_p.append(run)
+    toc_instr = f'TOC \\o "1-{depth}" \\h \\z \\u'
+    toc_paras: list[etree._Element] = []
+
+    if heading_entries:
+        for idx_h, (lvl, title_txt) in enumerate(heading_entries):
+            tp = etree.Element(wq("p"))
+            _set_paragraph_style(tp, f"TOC{min(lvl, 3)}")
+            if idx_h == 0:
+                r_begin = etree.Element(wq("r"))
+                fc_begin = etree.SubElement(r_begin, wq("fldChar"))
+                fc_begin.set(wq("fldCharType"), "begin")
+                fc_begin.set(wq("dirty"), "true")
+                r_instr = etree.Element(wq("r"))
+                it = etree.SubElement(r_instr, wq("instrText"))
+                it.set(xmlq("space"), "preserve")
+                it.text = f" {toc_instr} "
+                r_sep = etree.Element(wq("r"))
+                etree.SubElement(r_sep, wq("fldChar")).set(wq("fldCharType"), "separate")
+                tp.extend([r_begin, r_instr, r_sep])
+            tp.append(_make_text_run(title_txt))
+            if idx_h == len(heading_entries) - 1:
+                r_end = etree.Element(wq("r"))
+                etree.SubElement(r_end, wq("fldChar")).set(wq("fldCharType"), "end")
+                tp.append(r_end)
+            toc_paras.append(tp)
+    else:
+        fallback = "右键更新域以刷新目录。" if has_cjk_heading else "Update field in Word to populate contents."
+        toc_p = etree.Element(wq("p"))
+        _set_paragraph_style(toc_p, "Normal")
+        for run in build_complex_field_runs(toc_instr, cached_text=fallback, dirty=True):
+            toc_p.append(run)
+        toc_paras.append(toc_p)
 
     body.insert(insert_idx, heading_p)
-    body.insert(insert_idx + 1, toc_p)
+    for offset, tp in enumerate(toc_paras, start=1):
+        body.insert(insert_idx + offset, tp)
     return 1
 
 
 def _strip_redundant_direct_formatting(body: etree._Element) -> None:
-    """Strip font/size/color/shading overrides from non-table runs so styles govern appearance."""
     for el in body:
         if el.tag != wq("p"):
             continue
@@ -676,9 +679,6 @@ def postprocess_compiled_docx(
         if styles_file.is_file():
             styles_root = parse_xml_bytes(styles_file.read_bytes())
             ensure_style_definitions(styles_root, contract)
-            _ensure_extra_styles(styles_root, contract)
-            if contract.monochrome:
-                sweep_monochrome_part(styles_root, contract.text_color_hex)
             styles_file.write_bytes(serialize_xml(styles_root))
 
         settings_file = staging / "word" / "settings.xml"
