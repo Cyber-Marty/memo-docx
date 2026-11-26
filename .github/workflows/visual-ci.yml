@@ -1,0 +1,124 @@
+name: Visual QA and CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint-test-visual:
+    name: Lint, Test, and Visual QA
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install LibreOffice, Poppler, Pandoc, and CI font stack
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pandoc \
+            libreoffice-writer \
+            poppler-utils \
+            fontconfig \
+            fonts-liberation \
+            fonts-noto-cjk \
+            fonts-stix \
+            fonts-dejavu-core
+          sudo cp docker/fonts-local.conf /etc/fonts/local.conf
+          sudo fc-cache -fv
+
+      - name: Install memo-docx with dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint with ruff
+        run: ruff check memo_docx tests
+
+      - name: Run pytest suite
+        run: pytest
+
+      - name: Compile demos and generate visual QA artifacts
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from docx import Document
+          from memo_docx.presets import build_reference_docx, load_contract
+          from memo_docx.qa import validate_docx
+          from memo_docx.render import make_before_after_diff, render_and_inspect
+
+          out_dir = Path("ci-artifacts/visual")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          contract = load_contract("monograph")
+
+          # Optional end-to-end demo compilation/remediation when examples and CLI are present.
+          demo_mds = sorted(Path("examples").glob("*.md")) if Path("examples").is_dir() else []
+          if demo_mds:
+              try:
+                  from memo_docx.compiler import compile_markdown_to_docx
+                  from memo_docx.models import CompileOptions
+
+                  for md in demo_mds:
+                      compiled = out_dir / f"{md.stem}.docx"
+                      compile_markdown_to_docx(CompileOptions(input_md=md, output_docx=compiled))
+                      qa = validate_docx(compiled, contract)
+                      (out_dir / f"{md.stem}.qa.json").write_text(qa.to_json(), encoding="utf-8")
+                      render_and_inspect(compiled, out_dir / md.stem, contract, dpi=150)
+                      assert qa.passed, f"Demo QA failed for {md.name}: {qa.to_json()}"
+              except ImportError:
+                  pass
+
+          # Always emit deterministic before/after visual diff artifacts for CI inspection.
+          before_docx = out_dir / "baseline.docx"
+          raw_doc = Document()
+          raw_doc.add_paragraph("Unformatted Baseline Memo")
+          raw_doc.add_paragraph("Body paragraph without monochrome contract or heading hierarchy.")
+          raw_doc.save(str(before_docx))
+
+          after_docx = out_dir / "monograph-sample.docx"
+          build_reference_docx(contract, after_docx, header_title="memo-docx Visual CI")
+          after_doc = Document(str(after_docx))
+          after_doc.add_heading("1. Visual CI Verification", level=1)
+          after_doc.add_paragraph("Rendered under Liberation Serif, STIX Two Math, and Noto Serif CJK SC.")
+          after_doc.save(str(after_docx))
+
+          qa_report = validate_docx(after_docx, contract)
+          (out_dir / "smoke-qa.json").write_text(qa_report.to_json(), encoding="utf-8")
+          assert qa_report.passed, f"Smoke QA failed: {qa_report.to_json()}"
+
+          diff_report = make_before_after_diff(before_docx, after_docx, out_dir / "diff", contract, dpi=150)
+          (out_dir / "diff-report.json").write_text(
+              json.dumps(diff_report.to_dict(), indent=2), encoding="utf-8"
+          )
+          PY
+
+      - name: Upload visual QA and diff artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-qa-artifacts
+          path: ci-artifacts/visual/
+          if-no-files-found: warn
+
+  docker-visual-image:
+    name: Build and Verify Docker Visual CI Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker visual CI image
+        run: docker build -f docker/Dockerfile -t memo-docx-visual-ci:ci .
+
+      - name: Run pytest inside Docker visual CI image
+        run: docker run --rm memo-docx-visual-ci:ci pytest
