@@ -384,6 +384,8 @@ def test_cjk_yaml_abstract_toc_order_unprefixed_captions_localized_eq_and_hash_c
 
 
 def test_all_11_agent_skill_targets_auto_detect_zh_init_and_ui_svgs(tmp_path: Path, monkeypatch, capsys) -> None:
+    import re
+
     from lxml import etree
 
     from memo_docx.scaffold import SKILL_TARGETS
@@ -455,12 +457,35 @@ def test_all_11_agent_skill_targets_auto_detect_zh_init_and_ui_svgs(tmp_path: Pa
     assert sub_rpr is not None
     assert sub_rpr.find(wq("i")) is None
 
-    svg_files = sorted((REPO_ROOT / "docs" / "ui").glob("*.svg"))
-    assert len(svg_files) == 12
+    ui_dir = REPO_ROOT / "docs" / "ui"
+    expected_svgs = {
+        f"{kind}-{lang}-{mode}.svg"
+        for kind in ("hero", "works-with")
+        for lang in ("en", "zh")
+        for mode in ("light", "dark")
+    }
+    svg_files = sorted(ui_dir.glob("*.svg"))
+    assert {p.name for p in svg_files} == expected_svgs
+    assert not list(ui_dir.glob("agent-dock-*.svg"))
+    assert not list(ui_dir.glob("bento-*.svg"))
+
     for svg_path in svg_files:
         raw_svg = svg_path.read_text(encoding="utf-8")
         root = etree.fromstring(raw_svg.encode("utf-8"))
         assert root.tag.endswith("svg")
+        xml_ids = [el.get("id") for el in root.xpath(".//*[@id]")]
+        assert len(xml_ids) == len(set(xml_ids)), f"Duplicate XML id in {svg_path.name}: {xml_ids}"
         if "-zh-" in svg_path.name:
             assert "Microsoft YaHei" in raw_svg
+
+    for readme_name in ("README.md", "README.zh-CN.md"):
+        readme_text = (REPO_ROOT / readme_name).read_text(encoding="utf-8")
+        refs = re.findall(r"(?:docs/ui/[A-Za-z0-9._/-]+\.svg|examples/[A-Za-z0-9._/-]*)", readme_text)
+        assert refs, f"No docs/ui or examples references found in {readme_name}"
+        for rel in refs:
+            target = REPO_ROOT / rel
+            if rel.endswith("/"):
+                assert target.is_dir(), f"Missing directory {rel} referenced in {readme_name}"
+            else:
+                assert target.is_file(), f"Missing file {rel} referenced in {readme_name}"
 
