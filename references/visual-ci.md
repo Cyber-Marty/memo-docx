@@ -16,18 +16,18 @@ Valid OOXML can still overflow margins, break equations across lines, or leave b
 
 `inspect_rendered_pages` scans every rendered PNG in grayscale:
 
-- Flags blank pages where ink ratio drops below `0.0005`.
-- Flags left and right outer-margin bleed where dark pixels appear inside the outer 45 percent of declared page margins outside the header and footer bands.
+- Flags blank pages where body-band ink ratio (excluding header and footer bands) drops below `0.0005`.
+- Flags left and right outer-margin bleed where 4 or more dark pixels appear inside the outer 90 percent of declared page margins outside the header and footer bands.
 
 `make_before_after_diff` renders two `.docx` files and outputs side-by-side `compare-page-XX.png` cards plus normalized pixel diff ratios.
 
 ## Docker visual CI
 
-Build and run the reproducible Linux container with pre-configured fontconfig aliases ([docker/fonts-local.conf](../docker/fonts-local.conf)):
+Build and run the reproducible Linux container with pre-configured fontconfig aliases (`docker/fonts-local.conf`):
 
 ```bash
 docker build -f docker/Dockerfile -t memo-docx-visual-ci .
 docker run --rm memo-docx-visual-ci sh -c "pytest && python demo-compendium/run_demos.py --render --out-dir /tmp/demo-out"
 ```
 
-Note on cross-engine metrics: LibreOffice Writer with Liberation Serif, STIX Two Math, and Noto Serif CJK SC provides consistent CI regression checks, while final print pagination for high-stakes handouts should still be opened once in Microsoft Word.
+LibreOffice Writer with Liberation Serif, STIX Two Math, and Noto Serif CJK SC provides consistent CI regression checks, while final print pagination for high-stakes handouts should be opened once in Microsoft Word.

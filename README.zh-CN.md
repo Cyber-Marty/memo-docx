@@ -5,97 +5,138 @@
 
 > [**English**](README.md) | **中文说明**
 
-**面向研究说明书、线下汇报与技术资料整理的学术级 Word（`.docx`）编译器、无损 OOXML 重构器与视觉回归工具链。**
+**面向技术汇报、量化研究说明书与 AI Agent 工作流的学术级 Word `.docx` 编译器、无损 OOXML 重构器与 15 项自动门禁工具链。**
 
-线下模型评审、研究汇报与技术交接依然高度依赖 Microsoft Word，因为审阅者需要原生批注与修订留痕。`memo-docx` 把 LaTeX 排印纪律、15 项 OOXML 静态校验与渲染页视觉巡检引入 `.docx` 工作流，让团队不离开 Word 也能产出干净、稳定、可继续编辑的学术级文档。
+AI 编程助手擅长生成 Markdown 与 LaTeX，但企业评审、投研备忘录、故障复盘与跨部门签审依然运行在 Microsoft Word 上，因为审阅者依赖行内批注与修订留痕。传统导出脚本往往生成没有大纲层级的加粗假标题、漏出原始 `**加粗**` 与 `$...$` 公式文本、贴出刺眼的蓝底网格表；而一旦用 `python-docx` 从头重建文档，审阅者原有的批注与修订历史就会彻底丢失。
 
-> 定位说明。本工具面向线下汇报、内部研究说明书与个人资料整理，不宣称任何期刊官方投稿合规模板。下方演示图全部基于 [`demo-compendium/`](demo-compendium/en-ml-eval/memo.md) 中的公开合成数据生成。
+`memo-docx` 同时提供 CLI、Python 库与跨平台 Agent Skill，解决 Word 交付的两类核心难题：
 
-## 实测效果对比
+1. **既有 `.docx` 原地无损重构**：直接解包现有 `.docx`，识别文档主标题与分级大纲，把残留的 `**粗体**`、`*斜体*` 与 `$...$` LaTeX 转为原生 Word 样式与可编辑 Cambria Math OMML 公式，把杂乱表格规整为精确版心宽度的 Booktabs 三线表，完整保留批注、内嵌图片与历史修订，并支持通过 `--redline` 输出原生 Word 修订红线。
+2. **数据绑定单源编译**：从 Markdown、LaTeX 公式、经 SHA-256 校验的 CSV 指标与表格、高清图表及 BibTeX 文献出发，编译出通过 15 项 Schematron 级 OOXML 合规门禁的 `.docx` 文档。
 
-### 原地无损重构（`remediate`）
+> 定位说明：内置预设面向技术说明书、量化投研汇报与内部评审文档，不宣称任何期刊官方投稿模板。
 
-![memo-docx 重构前后的渲染页对比图](docs/images/before-after-en.png)
+## 实测视觉证明
 
-英文合成示范包 `en-ml-eval` 经 `memo-docx qa --json` 实测数据对比（`ugly_baseline.docx` vs `remediated.docx`）：
+### 1. AI 草稿原地无损重构
 
-| OOXML 合规门禁指标 | 典型 AI 丑稿（`ugly_baseline.docx`） | `memo-docx remediate` 重构后 |
+![memo-docx 对分布式推理故障复盘草稿重构前后的 300 DPI 对比图](docs/images/before-after-en.png)
+
+基于 [`examples/01-ai-draft-rescue/`](examples/01-ai-draft-rescue/messy_ai_draft.docx) 的 `memo-docx qa --json` 实测指标：
+
+| OOXML 门禁维度 | 典型 AI 混排草稿 | `memo-docx remediate` 重构后 |
 | :--- | :--- | :--- |
-| 真标题大纲（`w:outlineLvl`） | `0`（3 个加粗大字号 `Normal` 假标题） | **`3`**（原生 `Heading 1/2` 导航层级） |
-| 原生 OMML 公式（`m:oMath`） | `0`（3 处未解析原始 LaTeX 文本） | **`2`**（行内与行间可编辑公式，`$0.04` 原样保留） |
-| 正文直接格式覆盖率 | `100.0%`（`6/6` 正文段落） | **`0.0%`**（纯样式驱动排版） |
-| 三线表规范与表宽（`BOOKTABS_*`） | `8` 项边框/表头违规，表宽漂移 `544 dxa` | **`0` 错误**，精确对齐 `9184 dxa` 版心宽度 |
-| 纯黑白底纹校验（`document.xml`） | `26` 个 `<w:shd>` 彩色底纹 | **`0`**（纯黑 `#000000` 排印） |
-| 原批注完整性（`word/comments.xml`） | `1` 条批注（`LeadReviewer`） | **`1` 条完整保留**（经 `--original` 逐项校验） |
-| 15 项 QA 门禁总错误数 | **`9` 项错误（`passed: false`）** | **`0` 项错误（`passed: true`）** |
+| 标题与导航结构 | 3 个 Arial 加粗 `Normal` 假标题，无导航层级 | 首段晋升为居中无底线 `Title`，章节晋升为真 `Heading 1/2` 大纲 |
+| 残留 Markdown 标记 | 5 处未解析 `**bold**` 与 `*italic*` 文本 | 5 处原生 `<w:b/>` 与 `<w:i/>` 样式，`0.004**` 显著性星号原样保留 |
+| 公式与货币识别 | 2 处裸 LaTeX 源码混排 `$128/hr ($USD)` 费率 | 2 处可编辑 Cambria Math OMML 公式，`$128/hr ($USD)` 零误伤 |
+| 正文直接格式覆盖率 | `100.0%` 行内字体、字号与颜色硬编码 | `0.0%` 直接格式残留，统一由 `word/styles.xml` 驱动 |
+| 三线表与版心对齐 | 蓝底白字竖线网格表，列宽漂移 | 标准 Booktabs 三线表，精确对齐 `9184 dxa` 版心宽度 |
+| 审阅批注与历史修订 | 2 条工程师行内批注 + 1 处既有修订插入 | 100% 无损保留并通过 `--original` 逐项核验 |
+| 15 项 Schematron 门禁 | 未通过 | **0 错误、0 警告全部通过** |
 
-### Microsoft Word 桌面端实开 `--redline` 修订模式
+### 2. 桌面版 Microsoft Word 实开 `--redline` 修订留痕
 
-![本机 Microsoft Word 打开 remediated_redline.docx 的实拍图，展示导航窗格、修订红线与右侧完整保留的原批注](docs/images/word-redline-proof.png)
+![本机桌面版 Microsoft Word 打开 redlined.docx 展示干净导航窗格、公式修订红线与完整保留的批注](docs/images/word-redline-proof.png)
 
-附加 `--redline` 后，重构改动会封装为 Word 原生 Tracked Changes（`w:ins`、`w:del`、`w:pPrChange`、`w:rPrChange`）。上图为本机桌面版 Microsoft Word 实开 `remediated_redline.docx` 的完整视图，包含左侧真标题导航窗格、65 处可逐条接受或拒绝的红线修订（原始 LaTeX 删除线直接衔接原生 OMML 公式）、未误伤的 `$0.04` 货币文本、五列纯黑白三线表，以及右侧完整保留的 `LeadReviewer` 原批注。
+执行 `memo-docx remediate messy_ai_draft.docx --redline` 会生成 `106` 处无 ID 冲突的原生 OOXML 修订记录。合作者在桌面版 Microsoft Word 中直接打开 [`redlined.docx`](examples/01-ai-draft-rescue/redlined.docx)，即可在保留全部历史批注的前提下逐条审阅、接受或拒绝每一处排版、三线表与公式修改。
 
-## 核心能力
+### 3. 数据核验投研简报编译与企业品牌色母版抽取
 
-- **Mode 1 单源编译（`compile`）**。从 Markdown、LaTeX 公式、经 SHA-256 核验的 CSV 数据表与行内指标、以及 BibTeX 文献出发，经 Pandoc 3、`texmath`、自定义 Lua Filter 与轻量 CSL（`en-numeric`、`en-author-date`、`zh-gbt7714`）编译出带真样式层级、Booktabs 三线表、原生可编辑 OMML 公式及动态 `SEQ`/`REF`/`TOC` 域代码的 `.docx`。
-- **Mode 2 无损原地重构（`remediate`）**。直接解包既有杂乱 `.docx`，把加粗大字号 `Normal` 假标题升级为真 `Heading 1/2/3`（含大纲级别），将正文中未解析的 `$...$` / `$$...$$` LaTeX 转为原生 OMML（严格放过 `$0.04`、`$100` 等货币写法），把蓝底竖线网格表洗为精确版心宽度的 Booktabs 三线表，并完整保留 `word/comments.xml`、内嵌图片与原有修订记录。开启 `--redline` 可把改动包装为 Word 原生 Track Changes。
-- **2 套纯黑白预设 + 用户母版抽取（`extract-template`）**。内置 `monograph`（10.5 pt A4 完整研究说明书）与 `brief`（8.8 pt 高密度 3 到 5 页线下汇报版），并提供母版抽取命令从任意现有 `.docx` 自动生成 `StyleContract` JSON 与空正文 `reference.docx`。
-- **15 项 Schematron 级 OOXML 合规门禁（`qa`）**。拦截空 OMML 槽位、裸反斜杠、残留 Markdown 符号、缺失 `w:outlineLvl`、直接格式泛滥、非三线表边框、表宽漂移、缺失 `<w:updateFields w:val="true"/>` 以及重构丢批注或媒体等问题。
-- **隔离视觉渲染与前后对比（`render`、`diff-visual`）**。跨平台通过独立 `-env:UserInstallation` 临时配置调用 LibreOffice（Windows 下优先调用 `soffice.com`，规避无头崩溃 `0xe06d7363`），Windows 本地另支持独立进程 Word COM（`DispatchEx`），自动检测空白页与页边距溢出并生成并排 Before/After 对比图。
+![量化推进回测简报双页预览与深海蓝企业母版抽取报告](docs/images/showcase-gallery.png)
 
-## 安装与环境自检
+## 直接下载打开三套实战 `.docx` 样例
 
-需要 Python 3.11+。`pypandoc-binary` 已自带 Pandoc 3.x；视觉渲染需要本机安装 LibreOffice 与 Poppler（`pdftoppm`），或使用仓库内的 Docker 镜像。
+[`examples/`](examples/README.md) 目录内置完整输入源码与预编译 `.docx` 成品，无需运行代码即可直接在 Word 中打开查验：
+
+| 样例目录 | 工作流 | 可直接打开的 `.docx` | 核心看点 |
+| :--- | :--- | :--- | :--- |
+| [`01-ai-draft-rescue`](examples/01-ai-draft-rescue/) | `remediate` 与 `--redline` | [`messy_ai_draft.docx`](examples/01-ai-draft-rescue/messy_ai_draft.docx)、[`clean.docx`](examples/01-ai-draft-rescue/clean.docx)、[`redlined.docx`](examples/01-ai-draft-rescue/redlined.docx) | 原地修复粘贴自大模型的 `**粗体**` 与 `$...$` 公式，保留 2 条审阅批注与既有修订记录。 |
+| [`02-quant-research-briefing`](examples/02-quant-research-briefing/) | `compile --toc --verify-hashes` | [`briefing.docx`](examples/02-quant-research-briefing/briefing.docx) | SHA-256 锁定的 CSV 行内指标与三线表绑定、300 DPI 双面板净值回撤图、右编号公式、原生 `REF`/`TOC` 域与参考文献。 |
+| [`03-corporate-brand-template`](examples/03-corporate-brand-template/) | `extract-template` + 品牌色编译 | [`branded_executive_memo.docx`](examples/03-corporate-brand-template/branded_executive_memo.docx) | 从 [`corporate_exemplar.docx`](examples/03-corporate-brand-template/corporate_exemplar.docx) 自动抽取 `#1B365D` 深海蓝品牌色与 Georgia 字体契约并复用于新报告。 |
+
+## 与传统方案对比
+
+| 能力项 | 手写 `python-docx` 脚本 | 裸调 `pandoc` CLI | 纯提示词 Docx Skill | `memo-docx` |
+| :--- | :--- | :--- | :--- | :--- |
+| 保留既有批注、内嵌媒体与历史修订 | `Document()` 重建即丢失 | 全量覆盖输出文件 | 随模型输出波动 | 原地解包 OPC 归档并通过 `LOSSLESS_PRESERVATION` 门禁强校验 |
+| 输出 Word 原生可审阅 Tracked Changes | 需手写复杂修订 XML | 不支持 | 易产生重复 ID 或非法节点顺序 | 内置 `--redline`，严格遵循 ECMA-376 节点顺序与自增 ID |
+| 修复既有 `.docx` 内的 `$...$` 与 `**粗体**` | 不支持 | 需导出再重转，破坏原格式 | 容易误伤美元金额与显著性星号 | 跨 Run 扫描转换，自动保护 `$128/hr ($USD)` 与 `0.004**` |
+| CSV 零手抄数据绑定与哈希防篡改 | 需自行拼字符串 | 需外部预处理脚本 | 大模型手抄易出现幻觉或四舍五入漂移 | 内置 `{{csv:...}}`、`csv-table` 与 `--verify-hashes` |
+| 三线表版心精确对齐与企业品牌色保留 | 需逐单元格写边框循环 | 默认输出普通网格表 | 每次生成样式不一致 | `StyleContract` 预设配合 `extract-template` 与 `--no-monochrome` |
+| 交付前自动质量门禁 | 无 | 无 | 靠人工肉眼抽查 | 15 项 Schematron XML 校验加隔离渲染页视觉巡检 |
+
+## 30 秒快速上手
+
+需要 Python 3.11 及以上版本。`pypandoc-binary` 已自动内置 Pandoc 3.x；可选的渲染页视觉巡检支持 LibreOffice 或 Windows Word COM 配合 Poppler `pdftoppm`。
 
 ```bash
 git clone https://github.com/Cyber-Marty/memo-docx.git
 cd memo-docx
-python -m venv .venv
-# 激活 .venv
-pip install -e ".[dev]"
+pip install .
 memo-docx doctor --json
 ```
 
-### 作为 Agent Skill 安装
+### 一键安装为 Agent Skill
 
-仓库根目录的 [`SKILL.md`](SKILL.md) 遵循 Agent Skills 渐进式披露规范。直接将仓库目录复制或链接到所用 Agent 的 skill 目录（如 `.claude/skills/memo-docx/`、`.agents/skills/memo-docx/` 或 `~/.hermes/skills/memo-docx/`）即可触发。
-
-## 快速上手
-
-### 编译中文合成宏观因子说明书（GB/T 7714 + CSV 绑定 + 目录）
+一条命令将 [`SKILL.md`](SKILL.md)、[`references/`](references/style-contracts.md) 与自举 CLI 脚本安装至 Claude Code、Codex、Antigravity / `.agents` 或 Hermes：
 
 ```bash
-memo-docx compile demo-compendium/zh-macro-factor/memo.md \
-  -o out/zh_monograph.docx \
-  --preset monograph \
-  --bibliography demo-compendium/zh-macro-factor/references.bib \
+memo-docx install-skill --target claude           # 安装至当前项目 .claude/skills/memo-docx
+memo-docx install-skill --target agents --global  # 安装至全局 ~/.agents/skills/memo-docx
+```
+
+`--target` 支持 `agents`、`claude`、`codex`、`hermes`，也可通过 `-o <目录>` 指定任意路径。
+
+### 初始化并编译新汇报项目
+
+```bash
+memo-docx init my-briefing --template research
+memo-docx compile my-briefing/memo.md \
+  --bibliography my-briefing/references.bib \
   --csl zh-gbt7714 \
-  --header-title "合成宏观状态切换因子的因果对齐与仓位风控说明书" \
   --toc \
-  --verify-hashes demo-compendium/zh-macro-factor/hashes.json \
-  --json
+  --verify-hashes my-briefing/hashes.json
 ```
 
-### 无损重构既有丑 `.docx`（支持 `--redline` 修订留痕）
+3 至 5 页高密度一页纸简报可切换 `--preset brief`。
+
+### 无损修复既有 `.docx` 草稿
 
 ```bash
-memo-docx remediate ugly.docx -o clean.docx --preset monograph --json
-memo-docx remediate ugly.docx -o redlined.docx --preset monograph --redline --author "审校人" --json
+# 纯黑白学术规范重构 -> 默认输出 draft.remediated.docx
+memo-docx remediate draft.docx
+
+# 开启 Word 修订红线模式 -> 默认输出 draft.redline.docx
+memo-docx remediate draft.docx --redline --author "审校助手"
+
+# 最小侵入模式：仅修复粘贴自大模型的公式与粗体斜体，完全保留企业原样式、页边距、品牌色与表格
+memo-docx remediate corporate_draft.docx --surgical --redline
 ```
 
-### 一键复现中英双语示范包并生成前后视觉对比图
+### 抽取团队或企业 Word 母版
 
 ```bash
-python demo-compendium/run_demos.py --render --out-dir demo-compendium/out
+memo-docx extract-template exemplar.docx -o team_tpl --name brand
+memo-docx compile memo.md \
+  --contract team_tpl/brand.json \
+  --reference-doc team_tpl/brand.docx
 ```
 
-该命令使用公开合成数据跑通英文（[en-ml-eval](demo-compendium/en-ml-eval/memo.md)）与中文（[zh-macro-factor](demo-compendium/zh-macro-factor/memo.md)）两套示范文档的 `monograph`、`brief`、`remediate`、`--redline`、`extract-template`、严格 QA 校验及逐页 Before/After 视觉对比图。
+### 渲染页视觉巡检与前后对比图
+
+```bash
+memo-docx render briefing.docx -o visual_pages --dpi 150 --json
+memo-docx diff-visual draft.docx draft.remediated.docx -o visual_diff --dpi 150 --json
+```
 
 ## 本地全量验证
 
 ```bash
-ruff check memo_docx scripts demo-compendium tests
+pip install -e ".[dev]"
+ruff check memo_docx scripts examples demo-compendium tests
 pytest
+python examples/build_examples.py
+python demo-compendium/run_demos.py --render
 ```
 
 ## 许可

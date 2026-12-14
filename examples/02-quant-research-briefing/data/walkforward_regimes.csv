@@ -1,0 +1,6 @@
+regime,label,days,ann_return,ann_vol,sharpe,max_dd
+Expansion,R1 Expansion & Low-Vol,1048,0.164,0.098,1.67,-0.041
+Transition,R2 Dispersion & Rate Shift,684,0.092,0.104,0.88,-0.058
+Stress,R3 Liquidity Shock Window,288,0.048,0.089,0.54,-0.064
+Full_Sample,Adaptive Portfolio (2018-2026),2020,0.123,0.099,1.24,-0.064
+Benchmark,Unscaled Equal-Weight Baseline,2020,0.084,0.158,0.53,-0.189
