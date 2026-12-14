@@ -39,7 +39,7 @@ Select the workflow that matches the user's starting artifact and constraints:
 
 | Starting artifact and goal | Command | Key flags |
 | --- | --- | --- |
-| Start a new memo project from scratch | `memo-docx init <dir>` | `--template research` or `--template incident` |
+| Start a new memo project from scratch | `memo-docx init <dir>` | `--template research`, `zh-research`, or `incident` |
 | Freeze CSV SHA-256 digests into `hashes.json` | `memo-docx hash data/ -o hashes.json` | `--base-dir <dir>`, `--prefix-len 16` |
 | Compile Markdown, CSV metrics, figures, and equations into `.docx` | `memo-docx compile memo.md` | `-o out.docx`, `--preset monograph` or `brief`, `--toc`, `--bibliography refs.bib`, `--csl`, `--verify-hashes hashes.json` |
 | Clean up an existing messy `.docx` into pure monochrome academic style | `memo-docx remediate draft.docx` | `-o clean.docx`, `--preset monograph`, `--redline --author "memo-docx"` |

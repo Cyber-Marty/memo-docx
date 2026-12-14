@@ -1,0 +1,5 @@
+algo_id,algo_name,parent_orders,fill_rate,arrival_slip_bps,temp_impact_bps,ir_gain
+TWAP,等权时间均分 TWAP 基线,1860,0.996,6.84,4.31,0.00
+POV10,固定参与率 POV (10%),1860,0.971,5.39,3.42,0.41
+AC_STATIC,Almgren-Chriss 静态轨迹,1860,0.989,4.26,2.68,0.89
+ADAPT_VWAP,自适应盘口失衡 VWAP,1860,0.995,3.18,1.74,1.62

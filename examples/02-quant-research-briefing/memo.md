@@ -64,7 +64,7 @@ columns:
 During the liquidity shock window (R3, {{csv:data/walkforward_regimes.csv:regime=Stress:days:int}}
 days), the drawdown brake capped peak-to-trough loss at
 {{csv:data/walkforward_regimes.csv:regime=Stress:max_dd:pct1}} while preserving positive carry
-({{csv:data/walkforward_regimes.csv:regime=Stress:ann_return:pct1}} annualized) at an execution
-data budget under $45/mo ($USD).
+({{csv:data/walkforward_regimes.csv:regime=Stress:ann_return:pct1}} annualized), saving
+$14.2k in execution slippage per $10M rebalancing notional.
 
 # References

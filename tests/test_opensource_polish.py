@@ -254,6 +254,7 @@ def test_examples_builder_stays_green() -> None:
         "01_ai_draft_rescue",
         "02_quant_research_briefing",
         "03_corporate_brand_template",
+        "04_zh_quant_execution_spec",
     }
 
 
@@ -380,3 +381,86 @@ def test_cjk_yaml_abstract_toc_order_unprefixed_captions_localized_eq_and_hash_c
     assert "表 1：算法回测滑点对比" in all_txt
     assert "图 1：冲击成本收敛轨迹" in all_txt
     assert "式 (1)" in all_txt
+
+
+def test_all_11_agent_skill_targets_auto_detect_zh_init_and_ui_svgs(tmp_path: Path, monkeypatch, capsys) -> None:
+    from lxml import etree
+
+    from memo_docx.scaffold import SKILL_TARGETS
+
+    assert set(SKILL_TARGETS) == {
+        "agents",
+        "claude",
+        "codex",
+        "cursor",
+        "gemini",
+        "copilot",
+        "windsurf",
+        "cline",
+        "roo",
+        "opencode",
+        "hermes",
+    }
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    monkeypatch.chdir(ws)
+
+    for target_name, (proj_rel, _global_rel) in SKILL_TARGETS.items():
+        rc = cli_main(["install-skill", "--target", target_name, "--json"])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        expected = ws / proj_rel / "SKILL.md"
+        assert expected.is_file()
+        assert str(expected.parent) in payload["installed_dirs"]
+
+    auto_ws = tmp_path / "auto_workspace"
+    for dot_dir in (".claude", ".cursor", ".windsurf", ".gemini"):
+        (auto_ws / dot_dir).mkdir(parents=True)
+    monkeypatch.chdir(auto_ws)
+    assert cli_main(["install-skill", "--target", "auto", "--json"]) == 0
+    auto_out = json.loads(capsys.readouterr().out)
+    assert len(auto_out["installed_dirs"]) == 4
+    for dot_dir in (".claude", ".cursor", ".windsurf", ".gemini"):
+        assert (auto_ws / dot_dir / "skills" / "memo-docx" / "SKILL.md").is_file()
+
+    zh_starter = tmp_path / "zh_starter"
+    assert cli_main(["init", str(zh_starter), "--template", "zh-research", "--json"]) == 0
+    zh_init = json.loads(capsys.readouterr().out)
+    assert "--csl zh-gbt7714" in zh_init["next_command"]
+
+    assert (
+        cli_main(
+            [
+                "compile",
+                str(zh_starter / "memo.md"),
+                "--bibliography",
+                str(zh_starter / "references.bib"),
+                "--csl",
+                "zh-gbt7714",
+                "--toc",
+                "--verify-hashes",
+                str(zh_starter / "hashes.json"),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    zh_comp = json.loads(capsys.readouterr().out)
+    assert zh_comp["qa"]["passed"] is True
+
+    with zipfile.ZipFile(zh_starter / "memo.docx", "r") as zf:
+        zh_styles = parse_xml_bytes(zf.read("word/styles.xml"))
+    sub_rpr = zh_styles.find(f"{wq('style')}[@{wq('styleId')}='Subtitle']/{wq('rPr')}")
+    assert sub_rpr is not None
+    assert sub_rpr.find(wq("i")) is None
+
+    svg_files = sorted((REPO_ROOT / "docs" / "ui").glob("*.svg"))
+    assert len(svg_files) == 12
+    for svg_path in svg_files:
+        raw_svg = svg_path.read_text(encoding="utf-8")
+        root = etree.fromstring(raw_svg.encode("utf-8"))
+        assert root.tag.endswith("svg")
+        if "-zh-" in svg_path.name:
+            assert "Microsoft YaHei" in raw_svg
+

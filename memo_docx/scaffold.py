@@ -15,6 +15,13 @@ SKILL_TARGETS: dict[str, tuple[str, str]] = {
     "agents": (".agents/skills/memo-docx", ".agents/skills/memo-docx"),
     "claude": (".claude/skills/memo-docx", ".claude/skills/memo-docx"),
     "codex": (".codex/skills/memo-docx", ".codex/skills/memo-docx"),
+    "cursor": (".cursor/skills/memo-docx", ".cursor/skills/memo-docx"),
+    "gemini": (".gemini/skills/memo-docx", ".gemini/skills/memo-docx"),
+    "copilot": (".github/skills/memo-docx", ".copilot/skills/memo-docx"),
+    "windsurf": (".windsurf/skills/memo-docx", ".windsurf/skills/memo-docx"),
+    "cline": (".cline/skills/memo-docx", ".cline/skills/memo-docx"),
+    "roo": (".roo/skills/memo-docx", ".roo/skills/memo-docx"),
+    "opencode": (".opencode/skills/memo-docx", ".opencode/skills/memo-docx"),
     "hermes": (".hermes/skills/memo-docx", ".hermes/skills/memo-docx"),
 }
 
@@ -100,8 +107,10 @@ def init_project(
     template: str = "research",
     force: bool = False,
 ) -> dict[str, Any]:
-    if template not in ("research", "incident"):
-        raise ValueError(f"Unknown starter template {template!r}. Expected 'research' or 'incident'.")
+    if template not in ("research", "zh-research", "incident"):
+        raise ValueError(
+            f"Unknown starter template {template!r}. Expected 'research', 'zh-research', or 'incident'."
+        )
 
     target = Path(dest_dir).resolve()
     memo_path = target / "memo.md"
@@ -149,7 +158,7 @@ def init_project(
             "# 1. Objective and Tail-Latency Bound\n\n"
             "We bound the 99th-percentile service latency $L_{99}$ under batch size $B$ in @eq:bound:\n\n"
             "$$ L_{99}(B) = \\tau_0 + \\gamma B \\log_2(1 + N) $$ {#eq:bound}\n\n"
-            "Budget remains under $100/yr ($USD) across offline validation runs.\n\n"
+            "Compute budget remains under $100/run ($1,200/yr annualized) across offline validation runs.\n\n"
             "# 2. Empirical Results\n\n"
             "@tbl:metrics and @fig:traj summarize test-split performance.\n\n"
             "```csv-table\n"
@@ -168,6 +177,61 @@ def init_project(
             "```\n\n"
             "![Convergence trajectory across evaluation checkpoints.](figures/trajectory.png){#fig:traj}\n\n"
             "# References\n",
+            encoding="utf-8",
+        )
+    elif template == "zh-research":
+        csv_path.write_text(
+            "variant,split,pass_rate,p99_latency_ms,cost_usd\n"
+            "基线策略,样本外,0.642,218.4,0.05\n"
+            "门禁加固策略,样本外,0.964,142.1,0.04\n",
+            encoding="utf-8",
+        )
+        bib_path = target / "references.bib"
+        bib_path.write_text(
+            "@book{iso29500,\n"
+            "  author = {{ISO/IEC}},\n"
+            "  title = {ISO/IEC 29500-1: Office Open XML File Formats},\n"
+            "  year = {2016},\n"
+            "  publisher = {International Organization for Standardization}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        memo_path.write_text(
+            "---\n"
+            'title: "系统评测与尾延迟预算技术备忘录"\n'
+            'subtitle: "SHA-256 数据零手抄直连、原生 OMML 公式与国标三线表"\n'
+            "---\n\n"
+            "::: {.memo-meta}\n"
+            "量化与工程基建简报 · memo-docx 确定性编译 · SHA-256 数据校验锁定\n"
+            ":::\n\n"
+            "::: {.abstract}\n"
+            "**摘要**：引入契约化编译门禁后，样本外通过率由 "
+            "{{csv:data/metrics.csv:variant=基线策略,split=样本外:pass_rate:pct1}} 提升至 "
+            "{{csv:data/metrics.csv:variant=门禁加固策略,split=样本外:pass_rate:pct1}}，同时 P99 尾延迟收敛至 "
+            "{{csv:data/metrics.csv:variant=门禁加固策略,split=样本外:p99_latency_ms:num1}} ms [@iso29500]。\n"
+            ":::\n\n"
+            "# 1. 尾延迟上界模型\n\n"
+            "批大小 $B$ 下的 99 分位服务延迟 $L_{99}$ 满足 @eq:bound 所示上界：\n\n"
+            "$$ L_{99}(B) = \\tau_0 + \\gamma B \\log_2(1 + N) $$ {#eq:bound}\n\n"
+            "单轮离线评测算力成本控制在 $100 以内，年化预算低于 $1,200。\n\n"
+            "# 2. 样本外实证对比\n\n"
+            "@tbl:metrics 与 @fig:traj 汇总了样本外评估结果。\n\n"
+            "```csv-table\n"
+            "source: data/metrics.csv\n"
+            'caption: "样本外评测核心指标汇总"\n'
+            "label: metrics\n"
+            'note: "表中数据由 SHA-256 校验后的 data/metrics.csv 自动绑定注入。"\n'
+            "where:\n"
+            "  split: 样本外\n"
+            "columns: [variant, pass_rate, p99_latency_ms, cost_usd]\n"
+            "headers: [评测方案, 通过率, P99 延迟 (ms), 单轮成本 ($)]\n"
+            "formats:\n"
+            "  pass_rate: pct1\n"
+            "  p99_latency_ms: num1\n"
+            "  cost_usd: num2\n"
+            "```\n\n"
+            "![各检查点收敛轨迹对比](figures/trajectory.png){#fig:traj}\n\n"
+            "# 参考文献\n",
             encoding="utf-8",
         )
     else:
@@ -228,6 +292,7 @@ def init_project(
         text = str(path)
         return f'"{text}"' if " " in text else text
 
+    default_csl = "zh-gbt7714" if template == "zh-research" else "en-numeric"
     return {
         "directory": str(target),
         "template": template,
@@ -240,7 +305,7 @@ def init_project(
         ],
         "next_command": (
             f"memo-docx compile {_q(memo_path)} --bibliography {_q(bib_path)} "
-            f"--csl en-numeric --toc --verify-hashes {_q(hashes_path)}"
+            f"--csl {default_csl} --toc --verify-hashes {_q(hashes_path)}"
         ),
     }
 
@@ -266,22 +331,7 @@ def sync_bundled_skill_assets() -> Path:
     return dst
 
 
-def install_skill(
-    *,
-    target: str = "agents",
-    global_install: bool = False,
-    dest: Path | None = None,
-) -> dict[str, Any]:
-    if dest is not None:
-        out_dir = Path(dest).resolve()
-    else:
-        if target not in SKILL_TARGETS:
-            raise ValueError(f"Unknown skill target {target!r}. Expected one of {tuple(SKILL_TARGETS)}.")
-        rel_local, rel_global = SKILL_TARGETS[target]
-        base = Path.home() if global_install else Path.cwd()
-        out_dir = (base / (rel_global if global_install else rel_local)).resolve()
-
-    src_root = _skill_bundle_source_dir()
+def _copy_skill_bundle_to_dir(src_root: Path, out_dir: Path) -> list[str]:
     (out_dir / "references").mkdir(parents=True, exist_ok=True)
     (out_dir / "scripts").mkdir(parents=True, exist_ok=True)
 
@@ -299,10 +349,66 @@ def install_skill(
         dst_helper = out_dir / "scripts" / "memo_docx_cli.py"
         shutil.copy2(cli_helper, dst_helper)
         installed.append(str(dst_helper))
+    return installed
 
+
+def install_skill(
+    *,
+    target: str = "agents",
+    global_install: bool = False,
+    dest: Path | None = None,
+) -> dict[str, Any]:
+    src_root = _skill_bundle_source_dir()
+    base = Path.home() if global_install else Path.cwd()
+
+    if dest is not None:
+        out_dir = Path(dest).resolve()
+        installed = _copy_skill_bundle_to_dir(src_root, out_dir)
+        return {
+            "skill_dir": str(out_dir),
+            "installed_dirs": [str(out_dir)],
+            "target": "custom",
+            "global": global_install,
+            "installed_files": installed,
+        }
+
+    if target == "auto":
+        detected_dirs: list[Path] = []
+        detected_targets: list[str] = []
+        for name, (rel_local, rel_global) in SKILL_TARGETS.items():
+            rel = rel_global if global_install else rel_local
+            harness_root = base / Path(rel).parts[0]
+            if harness_root.is_dir():
+                detected_targets.append(name)
+                detected_dirs.append((base / rel).resolve())
+        if not detected_dirs:
+            rel_default = SKILL_TARGETS["agents"][1 if global_install else 0]
+            detected_targets = ["agents"]
+            detected_dirs = [(base / rel_default).resolve()]
+
+        all_installed: list[str] = []
+        for d in detected_dirs:
+            all_installed.extend(_copy_skill_bundle_to_dir(src_root, d))
+        return {
+            "skill_dir": str(detected_dirs[0]),
+            "installed_dirs": [str(d) for d in detected_dirs],
+            "detected_targets": detected_targets,
+            "target": "auto",
+            "global": global_install,
+            "installed_files": all_installed,
+        }
+
+    if target not in SKILL_TARGETS:
+        expected = (*SKILL_TARGETS, "auto")
+        raise ValueError(f"Unknown skill target {target!r}. Expected one of {expected}.")
+
+    rel_local, rel_global = SKILL_TARGETS[target]
+    out_dir = (base / (rel_global if global_install else rel_local)).resolve()
+    installed = _copy_skill_bundle_to_dir(src_root, out_dir)
     return {
         "skill_dir": str(out_dir),
-        "target": target if dest is None else "custom",
+        "installed_dirs": [str(out_dir)],
+        "target": target,
         "global": global_install,
         "installed_files": installed,
     }

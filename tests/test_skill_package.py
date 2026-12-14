@@ -14,6 +14,7 @@ from memo_docx.ooxml import parse_xml_bytes, wq
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]*)?\)")
+HTML_ASSET_RE = re.compile(r"""(?:src|srcset)=["']([^"']+?)["']""")
 
 
 def test_skill_frontmatter_size_and_links() -> None:
@@ -31,15 +32,20 @@ def test_skill_frontmatter_size_and_links() -> None:
         skill_md,
         REPO_ROOT / "README.md",
         REPO_ROOT / "README.zh-CN.md",
+        REPO_ROOT / "examples" / "README.md",
         *sorted((REPO_ROOT / "references").glob("*.md")),
     ]
     for doc_path in docs_to_check:
         text = doc_path.read_text(encoding="utf-8")
-        for target in MD_LINK_RE.findall(text):
-            if target.startswith(("http://", "https://", "mailto:")):
+        targets = [*MD_LINK_RE.findall(text), *HTML_ASSET_RE.findall(text)]
+        for raw_target in targets:
+            if raw_target.startswith(("http://", "https://", "mailto:", "data:")):
                 continue
-            resolved = (doc_path.parent / target).resolve()
-            assert resolved.exists(), f"Broken link {target!r} in {doc_path.relative_to(REPO_ROOT)}"
+            clean_target = raw_target.split("?", 1)[0].strip()
+            if not clean_target:
+                continue
+            resolved = (doc_path.parent / clean_target).resolve()
+            assert resolved.exists(), f"Broken link {raw_target!r} in {doc_path.relative_to(REPO_ROOT)}"
 
 
 def test_chinese_caption_dedup_localized_note_and_prepopulated_toc(tmp_path: Path) -> None:

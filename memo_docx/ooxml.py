@@ -677,7 +677,8 @@ def _infer_col_widths_dxa(tbl: etree._Element, target_total_dxa: int, ncols: int
         gcs = tbl_grid.findall(wq("gridCol"))
         if len(gcs) == ncols:
             parsed = [int(gc.get(wq("w")) or 0) for gc in gcs]
-            if all(w > 0 for w in parsed):
+            is_uniform_default = ncols >= 2 and (max(parsed) - min(parsed) <= max(4, int(max(parsed) * 0.015)))
+            if all(w > 0 for w in parsed) and not is_uniform_default:
                 existing = parsed
 
     if not existing:
@@ -694,12 +695,12 @@ def _infer_col_widths_dxa(tbl: etree._Element, target_total_dxa: int, ncols: int
                     for p in tc.findall(wq("p"))
                     for t in p.findall(f".//{wq('t')}")
                 ).strip()
-                weight = sum(1.7 if ord(ch) > 127 else 1.0 for ch in txt)
+                weight = sum(1.75 if ord(ch) > 127 else 1.0 for ch in txt)
                 per_col = min(weight / span, 48.0)
                 for col_i in range(col_cursor, min(col_cursor + span, ncols)):
                     char_weights[col_i] = max(char_weights[col_i], per_col)
                 col_cursor += span
-        existing = [max(int(round(w * 100)), 100) for w in char_weights]
+        existing = [max(int(round((w + 2.5) * 100)), 100) for w in char_weights]
 
     total = sum(existing)
     if total <= 0:
@@ -1241,8 +1242,12 @@ def ensure_style_definitions(styles_root: etree._Element, contract: StyleContrac
         cst = _upsert_style(styles_root, cap_id, cap_name, based_on="Normal")
         cppr = get_or_add(cst, wq("pPr"))
         get_or_add(cppr, wq("jc")).set(wq("val"), "center")
-        get_or_add(cppr, wq("keepNext"))
-        set_p_spacing(cppr, before_pt=6.0, after_pt=2.5, line_multiple=1.15)
+        if cap_id == "ImageCaption":
+            _strip_element(cppr, wq("keepNext"))
+            set_p_spacing(cppr, before_pt=3.0, after_pt=10.0, line_multiple=1.15)
+        else:
+            get_or_add(cppr, wq("keepNext"))
+            set_p_spacing(cppr, before_pt=8.0, after_pt=3.0, line_multiple=1.15)
         set_run_props(
             get_or_add(cst, wq("rPr")),
             contract.fonts,

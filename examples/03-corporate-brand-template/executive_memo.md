@@ -8,8 +8,8 @@ date: "2026-11-28"
 # 1. Blended Capacity Cost Model
 
 By combining 1-year committed reservations ($w_c$) with checkpointed spot capacity ($w_s$),
-blended unit compute cost $C_{\text{eff}}$ satisfies @eq:blended_cost while keeping monthly
-on-demand spillover below $35k/mo ($USD):
+blended unit compute cost $C_{\text{eff}}$ satisfies @eq:blended_cost while holding monthly
+on-demand spillover below $35k ($420k annualized):
 
 $$ C_{\text{eff}} = C_{\text{od}} \left(1 - w_c \delta_c - w_s \eta_s (1 - \pi_{\text{preempt}})\right) $$ {#eq:blended_cost}
 

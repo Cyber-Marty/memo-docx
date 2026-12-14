@@ -1,57 +1,48 @@
-# Showcase Examples
+# `memo-docx` Live Showcase Examples
 
-Every directory in `examples/` contains both its input sources and pre-built `.docx` artifacts so you can open the outputs directly in Microsoft Word before running a single command.
+All `.docx` artifacts in these four directories are generated deterministically by [`build_examples.py`](build_examples.py) and verified against the strict 15-rule Schematron QA suite with zero errors and zero warnings.
 
-## Regenerate All Examples
+## 1. [`01-ai-draft-rescue/`](01-ai-draft-rescue/messy_ai_draft.docx)
 
-Run the deterministic builder from the repository root:
+Demonstrates **in-place lossless `.docx` remediation** on a messy LLM-exported SRE postmortem containing raw `**bold**`, raw inline/block LaTeX equations, fake Arial headings, bright blue grid borders, currency tokens (`$128/hr ($3,072/day)`), statistical significance stars (`0.004**`), two Staff SRE reviewer comments, and a prior tracked insertion.
+
+- [`messy_ai_draft.docx`](01-ai-draft-rescue/messy_ai_draft.docx): Unremediated input `.docx`.
+- [`clean.docx`](01-ai-draft-rescue/clean.docx): Clean monograph output preserving all reviewer comments and prior revisions.
+- [`redlined.docx`](01-ai-draft-rescue/redlined.docx): Native Word Tracked Changes output (`--redline`) emitting 106 reviewable edits.
 
 ```bash
-python examples/build_examples.py
+memo-docx remediate examples/01-ai-draft-rescue/messy_ai_draft.docx -o clean.docx
+memo-docx remediate examples/01-ai-draft-rescue/messy_ai_draft.docx --redline -o redlined.docx
 ```
 
-Every output `.docx` runs through the 15-rule OOXML Schematron gate during generation.
+## 2. [`02-quant-research-briefing/`](02-quant-research-briefing/memo.md)
 
-## Included Scenarios
-
-| Directory | Workflow | Key Artifacts | What to Inspect in Word |
-| :--- | :--- | :--- | :--- |
-| [01-ai-draft-rescue](01-ai-draft-rescue/) | `remediate` and `remediate --redline` | `messy_ai_draft.docx`, `clean.docx`, `redlined.docx` | Top banner promoted to centered `Title` without polluting the Navigation Pane; `1.` and `1.1` promoted to real headings; raw `**bold**`, `*italic*`, and `$...$` LaTeX converted to native Word formatting and Cambria Math OMML; `$128/hr ($USD)` rate and `0.004**` p-value stars left untouched; two inline Staff Reviewer comments and a prior tracked edit preserved losslessly. |
-| [02-quant-research-briefing](02-quant-research-briefing/) | `compile --toc --verify-hashes` | `memo.md`, `data/walkforward_regimes.csv`, `figures/equity_drawdown.png`, `briefing.docx` | Zero-transcription SHA-256 CSV binding for inline numbers and Booktabs tables; 300-DPI two-panel cumulative wealth and drawdown figure with `REF` cross-references; right-numbered display equations; native Word `TOC` field; BibTeX bibliography. |
-| [03-corporate-brand-template](03-corporate-brand-template/) | `extract-template` + branded `compile` | `corporate_exemplar.docx`, `extracted/navy_executive.json`, `branded_executive_memo.docx` | Non-monochrome corporate Deep Navy `#1B365D` heading palette and Georgia typography extracted from an exemplar `.docx` and applied to a compiled Cloud FinOps memorandum with exact Booktabs geometry and OMML equations. |
-
-## CLI Commands Used
-
-### 1. Rescue an Existing AI Word Draft with Tracked Changes
+Demonstrates **zero-transcription compilation** from Markdown + SHA-256 locked CSV metrics + BibTeX citations + a 300-DPI dual-panel walk-forward chart into [`briefing.docx`](02-quant-research-briefing/briefing.docx).
 
 ```bash
-memo-docx remediate examples/01-ai-draft-rescue/messy_ai_draft.docx \
-  -o examples/01-ai-draft-rescue/redlined.docx \
-  --preset monograph \
-  --redline
+memo-docx compile examples/02-quant-research-briefing/memo.md --bibliography examples/02-quant-research-briefing/references.bib --csl en-numeric --toc --verify-hashes examples/02-quant-research-briefing/hashes.json -o briefing.docx
 ```
 
-### 2. Compile a Data-Verified Research Briefing
+## 3. [`03-corporate-brand-template/`](03-corporate-brand-template/executive_memo.md)
+
+Demonstrates **corporate brand contract extraction** (`monochrome: false`, Deep Navy `#1B365D` + Georgia) and **zero-drift surgical corporate redlining** (`--surgical --redline`):
+
+- [`corporate_exemplar.docx`](03-corporate-brand-template/corporate_exemplar.docx) -> [`branded_executive_memo.docx`](03-corporate-brand-template/branded_executive_memo.docx)
+- [`corporate_board_draft.docx`](03-corporate-brand-template/corporate_board_draft.docx) -> [`surgical_board_redline.docx`](03-corporate-brand-template/surgical_board_redline.docx)
 
 ```bash
-memo-docx compile examples/02-quant-research-briefing/memo.md \
-  -o examples/02-quant-research-briefing/briefing.docx \
-  --preset monograph \
-  --bibliography examples/02-quant-research-briefing/references.bib \
-  --csl en-numeric \
-  --toc \
-  --verify-hashes examples/02-quant-research-briefing/hashes.json
+memo-docx extract-template examples/03-corporate-brand-template/corporate_exemplar.docx -o extracted --name navy_executive
+memo-docx remediate examples/03-corporate-brand-template/corporate_board_draft.docx --surgical --redline -o surgical_board_redline.docx
 ```
 
-### 3. Extract a Corporate Brand Contract and Compile Against It
+## 4. [`04-zh-quant-execution-spec/`](04-zh-quant-execution-spec/memo.md)
+
+Demonstrates **Chinese GB/T 7714-2015 academic compilation** and **Chinese surgical redlining**:
+
+- [`memo.md`](04-zh-quant-execution-spec/memo.md) -> [`vwap_execution_spec.docx`](04-zh-quant-execution-spec/vwap_execution_spec.docx): SimSun + Times New Roman dual-script font separation, upright Chinese subtitle, `摘要：` above `目录`, localized `式 (1)` / `图 1` / `表 1`, mixed Chinese + English bibliography, and 300-DPI bilingual microstructure chart.
+- [`zh_messy_draft.docx`](04-zh-quant-execution-spec/zh_messy_draft.docx) -> [`zh_surgical_redline.docx`](04-zh-quant-execution-spec/zh_surgical_redline.docx): Surgical Chinese risk-committee weekly report preserving Navy headers, `0.002**` stars, `$10M` / `$3,660` currency tokens, and Risk Director comments.
 
 ```bash
-memo-docx extract-template examples/03-corporate-brand-template/corporate_exemplar.docx \
-  -o examples/03-corporate-brand-template/extracted \
-  --name navy_executive
-
-memo-docx compile examples/03-corporate-brand-template/executive_memo.md \
-  -o examples/03-corporate-brand-template/branded_executive_memo.docx \
-  --contract examples/03-corporate-brand-template/extracted/navy_executive.json \
-  --reference-doc examples/03-corporate-brand-template/extracted/navy_executive.docx
+memo-docx compile examples/04-zh-quant-execution-spec/memo.md --bibliography examples/04-zh-quant-execution-spec/references.bib --csl zh-gbt7714 --toc --verify-hashes examples/04-zh-quant-execution-spec/hashes.json -o vwap_execution_spec.docx
+memo-docx remediate examples/04-zh-quant-execution-spec/zh_messy_draft.docx --surgical --redline -o zh_surgical_redline.docx
 ```

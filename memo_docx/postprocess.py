@@ -1168,6 +1168,18 @@ def postprocess_compiled_docx(
             apply_page_geometry(sect_pr, contract)
 
         is_cjk = _has_cjk_headings_or_title(body)
+        if is_cjk and styles_file.is_file():
+            cjk_styles_root = parse_xml_bytes(styles_file.read_bytes())
+            for st in cjk_styles_root.findall(wq("style")):
+                if st.get(wq("styleId")) == "Subtitle":
+                    st_rpr = st.find(wq("rPr"))
+                    if st_rpr is not None:
+                        for it_tag in (wq("i"), wq("iCs")):
+                            it_el = st_rpr.find(it_tag)
+                            if it_el is not None:
+                                st_rpr.remove(it_el)
+                    break
+            styles_file.write_bytes(serialize_xml(cjk_styles_root))
         _normalize_front_matter_abstract(body, is_cjk=is_cjk)
 
         registry = _BookmarkRegistry(doc_root)

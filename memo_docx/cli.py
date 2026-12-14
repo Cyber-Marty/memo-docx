@@ -360,13 +360,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_init = sub.add_parser("init", help="Scaffold a ready-to-compile memo project with CSV data, figure, and SHA-256 manifest.")
     p_init.add_argument("directory", nargs="?", default="memo-starter", help="Target directory to scaffold.")
-    p_init.add_argument("--template", default="research", choices=("research", "incident"), help="Starter template variant.")
+    p_init.add_argument(
+        "--template",
+        default="research",
+        choices=("research", "zh-research", "incident"),
+        help="Starter template variant.",
+    )
     p_init.add_argument("--force", action="store_true", help="Overwrite existing memo.md if present.")
     p_init.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_init.set_defaults(func=_cmd_init)
 
     p_sk = sub.add_parser("install-skill", help="Install the memo-docx Agent Skill (SKILL.md + references) into your agent workspace.")
-    p_sk.add_argument("--target", default="agents", choices=tuple(SKILL_TARGETS), help="Agent ecosystem folder convention.")
+    p_sk.add_argument("--target", default="agents", choices=(*SKILL_TARGETS, "auto"), help="Agent or harness folder convention (or 'auto' to install into all detected harnesses).")
     p_sk.add_argument("--global", dest="global_install", action="store_true", help="Install into user home (~/.agents or ~/.claude) instead of CWD.")
     p_sk.add_argument("-o", "--dest", help="Explicit destination directory override.")
     p_sk.add_argument("--json", action="store_true", help="Emit JSON output.")
