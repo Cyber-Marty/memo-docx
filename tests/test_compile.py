@@ -112,8 +112,11 @@ def test_databind_csv_table_and_inline_directives_and_hash_manifest(tmp_path: Pa
     with pytest.raises(FileNotFoundError):
         verify_hash_manifest(missing_manifest, tmp_path)
 
+    with pytest.raises(ValueError, match="Ambiguous row selector"):
+        resolve_data_directives("{{csv:data/summary.csv:model=baseline:pass_rate:pct1}}", tmp_path)
+
     md = (
-        "Baseline pass rate is {{csv:data/summary.csv:model=baseline:pass_rate:pct1}}, "
+        "Baseline pass rate is {{csv:data/summary.csv:model=baseline,split=test:pass_rate:pct1}}, "
         "proposed delta is {{csv:data/summary.csv:1:delta_pct:signed_pct2}}, "
         "and raw pct is {{csv:data/summary.csv:1:raw_pct:pct_raw2}}.\n\n"
         "```csv-table\n"
@@ -149,7 +152,7 @@ def test_databind_csv_table_and_inline_directives_and_hash_manifest(tmp_path: Pa
     assert "rounded pct0: 86%" in resolved
     assert "| baseline | 1024 | 1.2 | 3.14 | 0.123 | -0.45 | 85.60% | +2.34% | 85.60% |" in resolved
     assert "| proposed | 1024 | 2.6 | 4.50 | 0.988 | +0.75 | 93.45% | -1.25% | 93.45% |" in resolved
-    assert "512" not in resolved  # filtered out by where: split=test
+    assert "512" not in resolved
     assert ": Test-split benchmark summary {#tbl:bench}" in resolved
     assert '::: {custom-style="TableNote"}\n**Note**: Evaluated over N=1024 examples.\n:::' in resolved
     assert "# Literal untouched: {{csv:data/summary.csv:0:count:int}}" in resolved
@@ -288,7 +291,6 @@ note: All runs averaged over 3 seeds.
     settings = _extract_docx_xml(out_docx, "word/settings.xml")
     body = doc.find(wq("body"))
 
-    # 1. Real Heading1/2/3 outline levels and style usage
     style_map = {st.get(wq("styleId")): st for st in styles.findall(wq("style"))}
     for sid, expected_lvl in (("Heading1", "0"), ("Heading2", "1"), ("Heading3", "2")):
         ol = style_map[sid].find(f"{wq('pPr')}/{wq('outlineLvl')}")
@@ -301,7 +303,6 @@ note: All runs averaged over 3 seeds.
     }
     assert {"Title", "Subtitle", "MemoMeta", "Abstract", "Heading1", "Heading2", "Heading3", "TableCaption", "ImageCaption", "TableNote"}.issubset(used_pstyles)
 
-    # 2. Low direct-formatting ratio, preserving semantic bold/italic/VerbatimChar
     assert _direct_rpr_override_ratio(doc) <= contract.max_direct_rpr_ratio
     assert doc.find(f".//{wq('rPr')}/{wq('b')}") is not None
     assert doc.find(f".//{wq('rPr')}/{wq('i')}") is not None
@@ -309,7 +310,6 @@ note: All runs averaged over 3 seeds.
         rs.get(wq("val")) == "VerbatimChar" for rs in doc.findall(f".//{wq('rPr')}/{wq('rStyle')}")
     )
 
-    # 3. No leftover sentinel markers, no broken colon bookmark names
     full_text = _all_text(doc)
     assert "[[MEMO_" not in full_text
     assert "{#eq:" not in full_text
@@ -320,7 +320,6 @@ note: All runs averaged over 3 seeds.
     assert {"eq_energy", "eq_sum", "tbl_results", "tbl_zh_cmp", "fig_arch", "fig_zh_fig"}.issubset(set(bm_names))
     assert not any(name and ":" in name for name in bm_names)
 
-    # 4. Booktabs rules & Equation layout tables
     all_tables = body.findall(f".//{wq('tbl')}")
     eq_tables = [t for t in all_tables if is_equation_layout_table(t)]
     data_tables = [t for t in all_tables if not is_equation_layout_table(t)]
@@ -354,7 +353,6 @@ note: All runs averaged over 3 seeds.
         assert gcs[1] == expected_eq_right
         assert etbl.find(f"{wq('tr')}/{wq('trPr')}/{wq('cantSplit')}") is not None
 
-    # 5. Native OMML normalization
     omaths = doc.findall(f".//{mq('oMath')}")
     omath_paras = doc.findall(f".//{mq('oMathPara')}")
     assert len(omaths) >= 3
@@ -373,7 +371,6 @@ note: All runs averaged over 3 seeds.
     assert "\\frac" not in math_text and "\\sum" not in math_text and "\\alpha" not in math_text
     assert "\\frac" not in full_text and "\\sum" not in full_text
 
-    # 6. Computed fields (SEQ, REF, TOC) + updateFields
     fields = _field_instructions_and_cached(doc)
     field_dict = [(instr, val) for instr, val in fields]
     assert (r"SEQ Equation \* ARABIC", "1") in field_dict
@@ -392,7 +389,6 @@ note: All runs averaged over 3 seeds.
     upd = settings.find(wq("updateFields"))
     assert upd is not None and upd.get(wq("val")) == "true"
 
-    # 7. Running header & monochrome sweep
     with zipfile.ZipFile(out_docx, "r") as zf:
         header_names = [n for n in zf.namelist() if n.startswith("word/header") and n.endswith(".xml")]
         assert header_names
@@ -457,7 +453,6 @@ def test_all_three_csl_styles_and_crossrefs_without_citeproc_warnings(
     input_md = tmp_path / "paper.md"
     input_md.write_text(md_text, encoding="utf-8")
 
-    # Verify directly with Pandoc that running academic.lua before --citeproc emits ZERO warnings.
     csl_path = resolve_csl_path(csl_alias)
     assert csl_path is not None and csl_path.is_file()
     raw_probe = tmp_path / f"probe_{csl_alias}.docx"
@@ -547,7 +542,6 @@ def test_latex_to_omml_element_complex_expressions_and_cache_isolation() -> None
     cases_text = "".join(t.text or "" for t in cases.findall(f".//{mq('t')}"))
     assert "≥" in cases_text and "\\begin" not in cases_text
 
-    # Mutating returned element must not corrupt subsequent cached lookups.
     first = latex_to_omml_element(r"\frac{1}{2}", display=False)
     first.clear()
     second = latex_to_omml_element(r"\frac{1}{2}", display=False)

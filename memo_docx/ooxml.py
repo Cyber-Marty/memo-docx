@@ -1,8 +1,8 @@
-"""Pure OOXML manipulation primitives shared across compile, remediate, and preset builders."""
-
 from __future__ import annotations
 
+import copy
 import os
+import re
 import shutil
 import tempfile
 import zipfile
@@ -46,14 +46,217 @@ def xmlq(tag: str) -> str:
     return f"{{{XML_NS}}}{tag}"
 
 
+def _build_order_map(tags: tuple[str, ...]) -> dict[str, int]:
+    return {wq(tag): idx for idx, tag in enumerate(tags)}
+
+
+# ECMA-376 Part 1 <xsd:sequence> child orders for property containers (*PrChange always last).
+_SCHEMA_CHILD_ORDER: dict[str, dict[str, int]] = {
+    wq("pPr"): _build_order_map(
+        (
+            "pStyle",
+            "keepNext",
+            "keepLines",
+            "pageBreakBefore",
+            "framePr",
+            "widowControl",
+            "numPr",
+            "suppressLineNumbers",
+            "pBdr",
+            "shd",
+            "tabs",
+            "suppressAutoHyphens",
+            "kinsoku",
+            "wordWrap",
+            "overflowPunct",
+            "topLinePunct",
+            "autoSpaceDE",
+            "autoSpaceDN",
+            "bidi",
+            "adjustRightInd",
+            "snapToGrid",
+            "spacing",
+            "ind",
+            "contextualSpacing",
+            "mirrorIndents",
+            "suppressOverlap",
+            "jc",
+            "textDirection",
+            "textAlignment",
+            "textboxTightWrap",
+            "outlineLvl",
+            "divId",
+            "cnfStyle",
+            "rPr",
+            "sectPr",
+            "pPrChange",
+        )
+    ),
+    wq("rPr"): _build_order_map(
+        (
+            "ins",
+            "del",
+            "moveFrom",
+            "moveTo",
+            "rStyle",
+            "rFonts",
+            "b",
+            "bCs",
+            "i",
+            "iCs",
+            "caps",
+            "smallCaps",
+            "strike",
+            "dstrike",
+            "outline",
+            "shadow",
+            "emboss",
+            "imprint",
+            "noProof",
+            "snapToGrid",
+            "vanish",
+            "webHidden",
+            "color",
+            "spacing",
+            "w",
+            "kern",
+            "position",
+            "sz",
+            "szCs",
+            "highlight",
+            "u",
+            "effect",
+            "bdr",
+            "shd",
+            "fitText",
+            "vertAlign",
+            "rtl",
+            "cs",
+            "em",
+            "lang",
+            "eastAsianLayout",
+            "specVanish",
+            "oMath",
+            "rPrChange",
+        )
+    ),
+    wq("sectPr"): _build_order_map(
+        (
+            "headerReference",
+            "footerReference",
+            "footnotePr",
+            "endnotePr",
+            "type",
+            "pgSz",
+            "pgMar",
+            "paperSrc",
+            "pgBorders",
+            "lnNumType",
+            "pgNumType",
+            "cols",
+            "formProt",
+            "vAlign",
+            "noEndnote",
+            "titlePg",
+            "textDirection",
+            "bidi",
+            "rtlGutter",
+            "docGrid",
+            "printerSettings",
+            "sectPrChange",
+        )
+    ),
+    wq("tblPr"): _build_order_map(
+        (
+            "tblStyle",
+            "tblpPr",
+            "tblOverlap",
+            "bidiVisual",
+            "tblStyleRowBandSize",
+            "tblStyleColBandSize",
+            "tblW",
+            "jc",
+            "tblCellSpacing",
+            "tblInd",
+            "tblBorders",
+            "shd",
+            "tblLayout",
+            "tblCellMar",
+            "tblLook",
+            "tblCaption",
+            "tblDescription",
+            "tblPrChange",
+        )
+    ),
+    wq("tcPr"): _build_order_map(
+        (
+            "cnfStyle",
+            "tcW",
+            "gridSpan",
+            "hMerge",
+            "vMerge",
+            "tcBorders",
+            "shd",
+            "noWrap",
+            "tcMar",
+            "textDirection",
+            "tcFitText",
+            "vAlign",
+            "hideMark",
+            "headers",
+            "cellIns",
+            "cellDel",
+            "cellMerge",
+            "tcPrChange",
+        )
+    ),
+}
+
+_REVISION_ANCESTOR_TAGS = frozenset(
+    {
+        wq("del"),
+        wq("ins"),
+        wq("pPrChange"),
+        wq("rPrChange"),
+        wq("tblPrChange"),
+        wq("tcPrChange"),
+        wq("sectPrChange"),
+    }
+)
+_EQ_NUM_VISIBLE_RE = re.compile(
+    r"^(?:(?:Eq\.|式)\s*)?(?:\(\s*[A-Za-z0-9.\-]+\s*\)|\[\s*[A-Za-z0-9.\-]+\s*\])$",
+    re.IGNORECASE,
+)
+
+
+def _has_revision_ancestor(el: etree._Element) -> bool:
+    cur = el.getparent()
+    while cur is not None:
+        if cur.tag in _REVISION_ANCESTOR_TAGS:
+            return True
+        cur = cur.getparent()
+    return False
+
+
 def get_or_add(parent: etree._Element, qname: str, *, insert_first: bool = False) -> etree._Element:
     child = parent.find(qname)
-    if child is None:
-        child = etree.Element(qname)
-        if insert_first:
-            parent.insert(0, child)
-        else:
-            parent.append(child)
+    if child is not None:
+        return child
+    child = etree.Element(qname)
+    order_map = _SCHEMA_CHILD_ORDER.get(parent.tag)
+    if order_map is not None and qname in order_map:
+        target_rank = order_map[qname]
+        for idx, existing in enumerate(parent):
+            existing_rank = order_map.get(existing.tag)
+            if existing_rank is not None and existing_rank > target_rank:
+                parent.insert(idx, child)
+                return child
+        parent.append(child)
+        return child
+    if insert_first:
+        parent.insert(0, child)
+    else:
+        parent.append(child)
     return child
 
 
@@ -68,7 +271,6 @@ def serialize_xml(root: etree._Element) -> bytes:
 
 @contextmanager
 def unpacked_docx(docx_path: Path) -> Iterator[Path]:
-    """Unpack an OPC .docx archive into an isolated temp directory and clean it up on exit."""
     staging = Path(tempfile.mkdtemp(prefix="memo_docx_unpack_"))
     try:
         with zipfile.ZipFile(docx_path, "r") as zf:
@@ -79,7 +281,6 @@ def unpacked_docx(docx_path: Path) -> Iterator[Path]:
 
 
 def pack_docx_atomic(staging_dir: Path, output_path: Path) -> None:
-    """Pack staging_dir into a valid .docx atomically via temp file + os.replace."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".memo_docx_", suffix=".docx", dir=str(output_path.parent))
     os.close(fd)
@@ -129,19 +330,15 @@ def set_run_props(
     if bold is not None:
         existing_b = rpr.find(wq("b"))
         if bold:
-            if existing_b is None:
-                etree.SubElement(rpr, wq("b"))
-            else:
-                existing_b.attrib.pop(wq("val"), None)
+            b_el = get_or_add(rpr, wq("b"))
+            b_el.attrib.pop(wq("val"), None)
         elif existing_b is not None:
             rpr.remove(existing_b)
     if italic is not None:
         existing_i = rpr.find(wq("i"))
         if italic:
-            if existing_i is None:
-                etree.SubElement(rpr, wq("i"))
-            else:
-                existing_i.attrib.pop(wq("val"), None)
+            i_el = get_or_add(rpr, wq("i"))
+            i_el.attrib.pop(wq("val"), None)
         elif existing_i is not None:
             rpr.remove(existing_i)
     if color_hex is not None:
@@ -207,8 +404,6 @@ def build_complex_field_runs(
     color_hex: str | None = None,
     dirty: bool = True,
 ) -> list[etree._Element]:
-    """Return WordprocessingML runs forming a complex field (begin, instr, separate, text, end)."""
-
     def _mk_r() -> etree._Element:
         r = etree.Element(wq("r"))
         if fonts is not None:
@@ -257,14 +452,83 @@ def build_bookmark_pair(bm_id: int, name: str) -> tuple[etree._Element, etree._E
 
 
 def is_equation_layout_table(tbl: etree._Element) -> bool:
-    """Detect a 1-row, 2-column display-equation layout table containing an oMathPara or oMath."""
     rows = tbl.findall(wq("tr"))
     if len(rows) != 1:
         return False
     cells = rows[0].findall(wq("tc"))
     if len(cells) != 2:
         return False
-    return cells[0].find(f".//{mq('oMathPara')}") is not None or cells[0].find(f".//{mq('oMath')}") is not None
+    if cells[0].find(f".//{wq('tbl')}") is not None:
+        return False
+    has_math = (
+        cells[0].find(f".//{mq('oMathPara')}") is not None
+        or cells[0].find(f".//{mq('oMath')}") is not None
+    )
+    if not has_math:
+        return False
+
+    instr_texts = [it.text or "" for it in cells[1].findall(f".//{wq('instrText')}")]
+    instr_texts.extend(fs.get(wq("instr")) or "" for fs in cells[1].findall(f".//{wq('fldSimple')}"))
+    combined_instr = " ".join(instr_texts)
+    if "SEQ" in combined_instr and "Equation" in combined_instr:
+        return True
+
+    vis = "".join(t.text or "" for t in cells[1].findall(f".//{wq('t')}")).strip()
+    return bool(_EQ_NUM_VISIBLE_RE.match(vis))
+
+
+def section_content_width_dxa_for_table(
+    tbl: etree._Element,
+    doc_root: etree._Element,
+    contract: StyleContract,
+) -> int:
+    body = doc_root.find(wq("body"))
+    if body is None:
+        return contract.page.content_width_dxa
+
+    top_el = tbl
+    while top_el.getparent() is not None and top_el.getparent() is not body:
+        top_el = top_el.getparent()
+
+    sect_pr: etree._Element | None = None
+    if top_el.getparent() is body:
+        for sib in top_el.itersiblings():
+            if sib.tag == wq("sectPr"):
+                sect_pr = sib
+                break
+            if sib.tag == wq("p"):
+                ppr = sib.find(wq("pPr"))
+                cand = ppr.find(wq("sectPr")) if ppr is not None else None
+                if cand is not None:
+                    sect_pr = cand
+                    break
+            else:
+                for ppr in sib.findall(f".//{wq('pPr')}"):
+                    if _has_revision_ancestor(ppr):
+                        continue
+                    cand = ppr.find(wq("sectPr"))
+                    if cand is not None:
+                        sect_pr = cand
+                        break
+                if sect_pr is not None:
+                    break
+
+    if sect_pr is None:
+        sect_pr = body.find(wq("sectPr"))
+
+    if sect_pr is not None:
+        pg_sz = sect_pr.find(wq("pgSz"))
+        pg_mar = sect_pr.find(wq("pgMar"))
+        if pg_sz is not None and pg_mar is not None:
+            try:
+                pg_w = int(pg_sz.get(wq("w")) or 0)
+                left = int(pg_mar.get(wq("left")) or 0)
+                right = int(pg_mar.get(wq("right")) or 0)
+                if pg_w > 0 and (left + right) > 0 and pg_w > (left + right):
+                    return pg_w - left - right
+            except ValueError:
+                pass
+    return contract.page.content_width_dxa
 
 
 def _strip_element(parent: etree._Element, qname: str) -> None:
@@ -272,10 +536,96 @@ def _strip_element(parent: etree._Element, qname: str) -> None:
         parent.remove(child)
 
 
+def _tc_grid_span(tc: etree._Element) -> int:
+    tcpr = tc.find(wq("tcPr"))
+    if tcpr is None:
+        return 1
+    span_el = tcpr.find(wq("gridSpan"))
+    if span_el is None:
+        return 1
+    try:
+        return max(1, int(span_el.get(wq("val")) or 1))
+    except ValueError:
+        return 1
+
+
+def _vmerge_state(tc: etree._Element) -> str | None:
+    tcpr = tc.find(wq("tcPr"))
+    if tcpr is None:
+        return None
+    vm = tcpr.find(wq("vMerge"))
+    if vm is None:
+        return None
+    val = (vm.get(wq("val")) or "").strip().lower()
+    return "restart" if val == "restart" else "continue"
+
+
+def _nested_cell_content_width_dxa(enclosing_tc: etree._Element, contract: StyleContract) -> int:
+    bt = contract.booktabs
+    tcpr = enclosing_tc.find(wq("tcPr"))
+    parent_w: int | None = None
+
+    if tcpr is not None:
+        tcw = tcpr.find(wq("tcW"))
+        if tcw is not None:
+            wtype = (tcw.get(wq("type")) or "dxa").lower()
+            if wtype in ("", "dxa"):
+                try:
+                    val = int(tcw.get(wq("w")) or 0)
+                    if val > 0:
+                        parent_w = val
+                except ValueError:
+                    pass
+
+    if parent_w is None:
+        tr = enclosing_tc.getparent()
+        outer_tbl = tr.getparent() if tr is not None else None
+        if tr is not None and outer_tbl is not None and outer_tbl.tag == wq("tbl"):
+            tbl_grid = outer_tbl.find(wq("tblGrid"))
+            if tbl_grid is not None:
+                gcs = tbl_grid.findall(wq("gridCol"))
+                col_cursor = 0
+                for tc in tr.findall(wq("tc")):
+                    span = _tc_grid_span(tc)
+                    if tc is enclosing_tc:
+                        try:
+                            w_sum = sum(int(gc.get(wq("w")) or 0) for gc in gcs[col_cursor : col_cursor + span])
+                            if w_sum > 0:
+                                parent_w = w_sum
+                        except ValueError:
+                            pass
+                        break
+                    col_cursor += span
+
+    if parent_w is None:
+        parent_w = contract.page.content_width_dxa
+
+    lr_pad: int | None = None
+    if tcpr is not None:
+        tcmar = tcpr.find(wq("tcMar"))
+        if tcmar is not None:
+            side_vals: list[int] = []
+            for side in ("left", "right"):
+                el = tcmar.find(wq(side))
+                if el is not None and (el.get(wq("type")) or "dxa").lower() in ("", "dxa"):
+                    try:
+                        side_vals.append(int(el.get(wq("w")) or 0))
+                    except ValueError:
+                        side_vals.append(bt.cell_pad_lr_dxa)
+                else:
+                    side_vals.append(bt.cell_pad_lr_dxa)
+            lr_pad = sum(side_vals)
+
+    if lr_pad is None:
+        lr_pad = 2 * bt.cell_pad_lr_dxa
+
+    return max(parent_w - lr_pad, 900)
+
+
 def _set_cell_margins(tcpr: etree._Element, tb_dxa: int, lr_dxa: int) -> None:
     _strip_element(tcpr, wq("tcMar"))
-    tcmar = etree.SubElement(tcpr, wq("tcMar"))
-    for side, val in (("top", tb_dxa), ("bottom", tb_dxa), ("left", lr_dxa), ("right", lr_dxa)):
+    tcmar = get_or_add(tcpr, wq("tcMar"))
+    for side, val in (("top", tb_dxa), ("left", lr_dxa), ("bottom", tb_dxa), ("right", lr_dxa)):
         el = etree.SubElement(tcmar, wq(side))
         el.set(wq("w"), str(val))
         el.set(wq("type"), "dxa")
@@ -287,10 +637,27 @@ def _set_cell_borders(
     top_sz: int | None,
     bot_sz: int | None,
     color_hex: str,
+    forbid_vertical_rules: bool = True,
 ) -> None:
+    existing_bdrs = tcpr.find(wq("tcBorders"))
+    preserved_vertical: dict[str, etree._Element] = {}
+    if not forbid_vertical_rules and existing_bdrs is not None:
+        for side in ("left", "right"):
+            el = existing_bdrs.find(wq(side))
+            if el is not None:
+                preserved_vertical[side] = copy.deepcopy(el)
+
     _strip_element(tcpr, wq("tcBorders"))
-    bdrs = etree.SubElement(tcpr, wq("tcBorders"))
-    for side, sz in (("top", top_sz), ("bottom", bot_sz), ("left", None), ("right", None)):
+    bdrs = get_or_add(tcpr, wq("tcBorders"))
+    for side in ("top", "left", "bottom", "right"):
+        if side in ("left", "right"):
+            if forbid_vertical_rules:
+                el = etree.SubElement(bdrs, wq(side))
+                el.set(wq("val"), "nil")
+            elif side in preserved_vertical:
+                bdrs.append(preserved_vertical[side])
+            continue
+        sz = top_sz if side == "top" else bot_sz
         el = etree.SubElement(bdrs, wq(side))
         if sz is not None:
             el.set(wq("val"), "single")
@@ -317,11 +684,21 @@ def _infer_col_widths_dxa(tbl: etree._Element, target_total_dxa: int, ncols: int
         rows = tbl.findall(wq("tr"))
         char_weights = [1.0] * ncols
         for row in rows[:30]:
-            tcs = row.findall(wq("tc"))
-            for idx, tc in enumerate(tcs[:ncols]):
-                txt = "".join(t.text or "" for t in tc.findall(f".//{wq('t')}")).strip()
+            col_cursor = 0
+            for tc in row.findall(wq("tc")):
+                span = _tc_grid_span(tc)
+                if col_cursor >= ncols:
+                    break
+                txt = "".join(
+                    t.text or ""
+                    for p in tc.findall(wq("p"))
+                    for t in p.findall(f".//{wq('t')}")
+                ).strip()
                 weight = sum(1.7 if ord(ch) > 127 else 1.0 for ch in txt)
-                char_weights[idx] = max(char_weights[idx], min(weight, 48.0))
+                per_col = min(weight / span, 48.0)
+                for col_i in range(col_cursor, min(col_cursor + span, ncols)):
+                    char_weights[col_i] = max(char_weights[col_i], per_col)
+                col_cursor += span
         existing = [max(int(round(w * 100)), 100) for w in char_weights]
 
     total = sum(existing)
@@ -331,7 +708,7 @@ def _infer_col_widths_dxa(tbl: etree._Element, target_total_dxa: int, ncols: int
         widths[-1] += target_total_dxa - sum(widths)
         return widths
 
-    min_col = max(int(target_total_dxa * 0.06), 450)
+    min_col = min(max(int(target_total_dxa * 0.06), 450), max(target_total_dxa // ncols, 1))
     raw = [max(int(round(target_total_dxa * (w / total))), min_col) for w in existing]
     diff = target_total_dxa - sum(raw)
     widest_idx = max(range(ncols), key=lambda i: raw[i])
@@ -355,17 +732,32 @@ def apply_booktabs_to_table(
     right_align_cols: Iterable[int] | None = None,
     auto_align_numeric: bool = True,
 ) -> None:
-    """Apply publication-grade Booktabs rules, exact grid widths, repeating header, and cantSplit."""
     rows = tbl.findall(wq("tr"))
     if not rows:
         return
-    ncols = max(len(r.findall(wq("tc"))) for r in rows)
+    ncols = max(sum(_tc_grid_span(tc) for tc in r.findall(wq("tc"))) for r in rows)
     if ncols == 0:
         return
 
     bt = contract.booktabs
     color_hex = contract.text_color_hex
-    target_dxa = contract.page.content_width_dxa
+
+    enclosing_tc: etree._Element | None = None
+    cur = tbl.getparent()
+    while cur is not None:
+        if cur.tag == wq("tc"):
+            enclosing_tc = cur
+            break
+        cur = cur.getparent()
+
+    if enclosing_tc is not None:
+        target_dxa = _nested_cell_content_width_dxa(enclosing_tc, contract)
+    else:
+        root = tbl.getroottree().getroot()
+        if root is not None and root.tag == wq("document"):
+            target_dxa = section_content_width_dxa_for_table(tbl, root, contract)
+        else:
+            target_dxa = contract.page.content_width_dxa
 
     if col_widths_cm is not None:
         widths_dxa = [cm_to_dxa(w) for w in col_widths_cm]
@@ -375,26 +767,38 @@ def apply_booktabs_to_table(
         widths_dxa = _infer_col_widths_dxa(tbl, target_dxa, ncols)
 
     tblpr = get_or_add(tbl, wq("tblPr"), insert_first=True)
+    preserved_tbl_vertical: dict[str, etree._Element] = {}
+    if not bt.forbid_vertical_rules:
+        existing_tbl_bdrs = tblpr.find(wq("tblBorders"))
+        if existing_tbl_bdrs is not None:
+            for side in ("left", "right", "insideV"):
+                el = existing_tbl_bdrs.find(wq(side))
+                if el is not None:
+                    preserved_tbl_vertical[side] = copy.deepcopy(el)
+
     _strip_element(tblpr, wq("tblStyle"))
-    _strip_element(tblpr, wq("shd"))
+    if bt.forbid_shading or contract.monochrome:
+        _strip_element(tblpr, wq("shd"))
     _strip_element(tblpr, wq("tblBorders"))
     _strip_element(tblpr, wq("tblW"))
     _strip_element(tblpr, wq("tblLayout"))
     _strip_element(tblpr, wq("jc"))
     _strip_element(tblpr, wq("tblInd"))
 
-    jc = etree.SubElement(tblpr, wq("jc"))
-    jc.set(wq("val"), "center")
-    tblw = etree.SubElement(tblpr, wq("tblW"))
+    tblw = get_or_add(tblpr, wq("tblW"))
     tblw.set(wq("w"), str(sum(widths_dxa)))
     tblw.set(wq("type"), "dxa")
-    layout = etree.SubElement(tblpr, wq("tblLayout"))
-    layout.set(wq("type"), "fixed")
-
-    borders = etree.SubElement(tblpr, wq("tblBorders"))
+    jc = get_or_add(tblpr, wq("jc"))
+    jc.set(wq("val"), "center")
+    borders = get_or_add(tblpr, wq("tblBorders"))
     for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        b = etree.SubElement(borders, wq(side))
-        b.set(wq("val"), "nil")
+        if side in ("top", "bottom", "insideH") or bt.forbid_vertical_rules:
+            b = etree.SubElement(borders, wq(side))
+            b.set(wq("val"), "nil")
+        elif side in preserved_tbl_vertical:
+            borders.append(preserved_tbl_vertical[side])
+    layout = get_or_add(tblpr, wq("tblLayout"))
+    layout.set(wq("type"), "fixed")
 
     tbl_grid = tbl.find(wq("tblGrid"))
     if tbl_grid is None:
@@ -408,16 +812,35 @@ def apply_booktabs_to_table(
 
     r_cols: set[int] = set(right_align_cols or ())
     if auto_align_numeric and right_align_cols is None and len(rows) >= 2:
-        for col_idx in range(ncols):
-            vals = []
-            for row in rows[1:]:
-                tcs = row.findall(wq("tc"))
-                if col_idx < len(tcs):
-                    txt = "".join(t.text or "" for t in tcs[col_idx].findall(f".//{wq('t')}")).strip()
+        col_vals: dict[int, list[str]] = {c: [] for c in range(ncols)}
+        for row in rows[1:]:
+            col_cursor = 0
+            for tc in row.findall(wq("tc")):
+                span = _tc_grid_span(tc)
+                if span == 1 and col_cursor < ncols:
+                    txt = "".join(
+                        t.text or ""
+                        for p in tc.findall(wq("p"))
+                        for t in p.findall(f".//{wq('t')}")
+                    ).strip()
                     if txt and txt not in ("—", "-"):
-                        vals.append(txt)
+                        col_vals[col_cursor].append(txt)
+                col_cursor += span
+        for col_idx, vals in col_vals.items():
             if vals and sum(1 for v in vals if _looks_numeric(v)) / len(vals) >= 0.75:
                 r_cols.add(col_idx)
+
+    row_grid_vmerge: list[dict[int, str | None]] = []
+    for row in rows:
+        col_map: dict[int, str | None] = {}
+        col_cursor = 0
+        for tc in row.findall(wq("tc")):
+            span = _tc_grid_span(tc)
+            vm_state = _vmerge_state(tc)
+            for c in range(col_cursor, col_cursor + span):
+                col_map[c] = vm_state
+            col_cursor += span
+        row_grid_vmerge.append(col_map)
 
     last_idx = len(rows) - 1
     for r_idx, row in enumerate(rows):
@@ -434,25 +857,42 @@ def apply_booktabs_to_table(
             if bt.forbid_shading or contract.monochrome:
                 _strip_element(tcpr, wq("shd"))
 
-            span_el = tcpr.find(wq("gridSpan"))
-            span = int(span_el.get(wq("val")) or 1) if span_el is not None else 1
+            span = _tc_grid_span(tc)
             cell_w = sum(widths_dxa[col_cursor : col_cursor + span])
             if cell_w > 0:
                 tcw = get_or_add(tcpr, wq("tcW"), insert_first=True)
                 tcw.set(wq("w"), str(cell_w))
                 tcw.set(wq("type"), "dxa")
 
+            is_continued_below = r_idx + 1 < len(rows) and any(
+                row_grid_vmerge[r_idx + 1].get(c) == "continue"
+                for c in range(col_cursor, col_cursor + span)
+            )
+            if r_idx == 0:
+                if len(rows) == 1:
+                    bot_sz: int | None = bt.bottom_rule_eighth_pt
+                elif is_continued_below:
+                    bot_sz = None
+                else:
+                    bot_sz = bt.mid_rule_eighth_pt
+                top_sz: int | None = bt.top_rule_eighth_pt
+            elif r_idx == last_idx:
+                top_sz = None
+                bot_sz = bt.bottom_rule_eighth_pt
+            else:
+                top_sz = None
+                bot_sz = None
+
+            _set_cell_borders(
+                tcpr,
+                top_sz=top_sz,
+                bot_sz=bot_sz,
+                color_hex=color_hex,
+                forbid_vertical_rules=bt.forbid_vertical_rules,
+            )
+            _set_cell_margins(tcpr, bt.cell_pad_tb_dxa, bt.cell_pad_lr_dxa)
             valign = get_or_add(tcpr, wq("vAlign"))
             valign.set(wq("val"), "center")
-            _set_cell_margins(tcpr, bt.cell_pad_tb_dxa, bt.cell_pad_lr_dxa)
-
-            if r_idx == 0:
-                bot_sz = bt.bottom_rule_eighth_pt if len(rows) == 1 else bt.mid_rule_eighth_pt
-                _set_cell_borders(tcpr, top_sz=bt.top_rule_eighth_pt, bot_sz=bot_sz, color_hex=color_hex)
-            elif r_idx == last_idx:
-                _set_cell_borders(tcpr, top_sz=None, bot_sz=bt.bottom_rule_eighth_pt, color_hex=color_hex)
-            else:
-                _set_cell_borders(tcpr, top_sz=None, bot_sz=None, color_hex=color_hex)
 
             font_pt = bt.header_font_pt if r_idx == 0 else bt.body_font_pt
             for p in tc.findall(wq("p")):
@@ -483,8 +923,8 @@ def normalize_omath_element(
     *,
     color_hex: str = "000000",
     size_pt: float = 10.5,
+    preserve_existing_color: bool = False,
 ) -> None:
-    """Normalize math fonts, zero empty math slots, and text color on an oMath element."""
     sz_half = pt_to_half_pt(size_pt)
 
     for tag in ("sSub", "sSup", "sSubSup"):
@@ -510,21 +950,35 @@ def normalize_omath_element(
                 mrpr.addnext(wrpr)
             else:
                 mr.insert(0, wrpr)
+        existing_col = wrpr.find(wq("color")) if preserve_existing_color else None
+        keep_col = (
+            existing_col is not None
+            and bool(existing_col.get(wq("val")))
+            and existing_col.get(wq("val"), "").lower() != "auto"
+            and wq("themeColor") not in existing_col.attrib
+        )
         set_run_props(
             wrpr,
             fonts,
             size_pt=size_pt,
-            color_hex=color_hex,
+            color_hex=None if keep_col else color_hex,
             use_math_font=True,
         )
 
     for ctrl in omath.findall(f".//{mq('ctrlPr')}"):
         wrpr = get_or_add(ctrl, wq("rPr"))
+        existing_col = wrpr.find(wq("color")) if preserve_existing_color else None
+        keep_col = (
+            existing_col is not None
+            and bool(existing_col.get(wq("val")))
+            and existing_col.get(wq("val"), "").lower() != "auto"
+            and wq("themeColor") not in existing_col.attrib
+        )
         set_run_props(
             wrpr,
             fonts,
             size_pt=size_pt,
-            color_hex=color_hex,
+            color_hex=None if keep_col else color_hex,
             use_math_font=True,
         )
 
@@ -552,7 +1006,6 @@ def _fill_empty_math_slot(
 
 
 def normalize_display_math_spacing(doc_root: etree._Element) -> None:
-    """Ensure every paragraph hosting an m:oMathPara uses single line spacing (w:line=240)."""
     for omp in doc_root.findall(f".//{mq('oMathPara')}"):
         cur = omp.getparent()
         while cur is not None and cur.tag != wq("p"):
@@ -565,24 +1018,31 @@ def normalize_display_math_spacing(doc_root: etree._Element) -> None:
 
 
 def sweep_monochrome_part(root: etree._Element, color_hex: str = "000000") -> None:
-    """Strip w:shd and w:highlight elements and coerce text/border colors to color_hex."""
     for tag in (wq("shd"), wq("highlight")):
         for el in list(root.findall(f".//{tag}")):
+            if _has_revision_ancestor(el):
+                continue
             parent = el.getparent()
             if parent is not None:
                 parent.remove(el)
     for col in root.findall(f".//{wq('color')}"):
+        if _has_revision_ancestor(col):
+            continue
         col.set(wq("val"), color_hex.upper())
         col.attrib.pop(wq("themeColor"), None)
         col.attrib.pop(wq("themeShade"), None)
         col.attrib.pop(wq("themeTint"), None)
-    for bdr_grp in ("tblBorders", "tcBorders", "pBdr"):
+    for bdr_grp in ("tblBorders", "tcBorders", "pBdr", "pgBorders"):
         for grp in root.findall(f".//{wq(bdr_grp)}"):
+            if _has_revision_ancestor(grp):
+                continue
             for edge in grp:
                 val = edge.get(wq("val"))
                 if val and val not in ("nil", "none"):
                     edge.set(wq("color"), color_hex.upper())
                     edge.attrib.pop(wq("themeColor"), None)
+                    edge.attrib.pop(wq("themeShade"), None)
+                    edge.attrib.pop(wq("themeTint"), None)
 
 
 def _upsert_style(
@@ -632,10 +1092,8 @@ def _configure_heading_style(
 ) -> None:
     st = _upsert_style(styles_root, style_id, name, based_on="Normal", next_style="Normal")
     ppr = get_or_add(st, wq("pPr"))
-    if ppr.find(wq("keepNext")) is None:
-        etree.SubElement(ppr, wq("keepNext"))
-    if ppr.find(wq("keepLines")) is None:
-        etree.SubElement(ppr, wq("keepLines"))
+    get_or_add(ppr, wq("keepNext"))
+    get_or_add(ppr, wq("keepLines"))
     ol = get_or_add(ppr, wq("outlineLvl"))
     ol.set(wq("val"), str(outline_lvl))
     set_p_spacing(
@@ -649,6 +1107,7 @@ def _configure_heading_style(
     else:
         _strip_element(ppr, wq("pBdr"))
 
+    heading_color = contract.text_color_hex if contract.monochrome else (spec.color_hex or contract.text_color_hex)
     rpr = get_or_add(st, wq("rPr"))
     set_run_props(
         rpr,
@@ -656,12 +1115,11 @@ def _configure_heading_style(
         size_pt=spec.size_pt,
         bold=spec.bold,
         italic=spec.italic,
-        color_hex=contract.text_color_hex,
+        color_hex=heading_color,
     )
 
 
 def ensure_style_definitions(styles_root: etree._Element, contract: StyleContract) -> None:
-    """Ensure word/styles.xml contains a complete semantic style hierarchy matching contract."""
     doc_defaults = get_or_add(styles_root, wq("docDefaults"), insert_first=True)
     rpr_def = get_or_add(doc_defaults, wq("rPrDefault"))
     rpr_inner = get_or_add(rpr_def, wq("rPr"))
@@ -717,16 +1175,25 @@ def ensure_style_definitions(styles_root: etree._Element, contract: StyleContrac
     _configure_heading_style(styles_root, "Heading2", "heading 2", 1, contract.h2, contract)
     _configure_heading_style(styles_root, "Heading3", "heading 3", 2, contract.h3, contract)
 
+    title_color = (
+        contract.text_color_hex
+        if contract.monochrome
+        else (contract.h1.color_hex or contract.text_color_hex)
+    )
     title_st = _upsert_style(styles_root, "Title", "Title", based_on="Normal", next_style="Subtitle")
     tppr = get_or_add(title_st, wq("pPr"))
+    _strip_element(tppr, wq("outlineLvl"))
+    _strip_element(tppr, wq("pBdr"))
     get_or_add(tppr, wq("jc")).set(wq("val"), "center")
     set_p_spacing(tppr, before_pt=8.0, after_pt=4.0, line_multiple=1.18)
+    trpr = get_or_add(title_st, wq("rPr"))
+    _strip_element(trpr, wq("spacing"))
     set_run_props(
-        get_or_add(title_st, wq("rPr")),
+        trpr,
         contract.fonts,
         size_pt=contract.title_size_pt,
         bold=True,
-        color_hex=contract.text_color_hex,
+        color_hex=title_color,
     )
 
     sub_st = _upsert_style(styles_root, "Subtitle", "Subtitle", based_on="Normal", next_style="Normal")
@@ -741,16 +1208,18 @@ def ensure_style_definitions(styles_root: etree._Element, contract: StyleContrac
         color_hex=contract.text_color_hex,
     )
 
-    meta_st = _upsert_style(styles_root, "MemoMeta", "MemoMeta", based_on="Normal")
-    mppr = get_or_add(meta_st, wq("pPr"))
-    get_or_add(mppr, wq("jc")).set(wq("val"), "center")
-    set_p_spacing(mppr, before_pt=0.0, after_pt=2.5, line_multiple=1.15)
-    set_run_props(
-        get_or_add(meta_st, wq("rPr")),
-        contract.fonts,
-        size_pt=max(contract.body_size_pt - 1.5, 8.0),
-        color_hex=contract.text_color_hex,
-    )
+    for meta_id, meta_name in (("MemoMeta", "MemoMeta"), ("Author", "Author"), ("Date", "Date")):
+        meta_st = _upsert_style(styles_root, meta_id, meta_name, based_on="Normal")
+        mppr = get_or_add(meta_st, wq("pPr"))
+        _strip_element(mppr, wq("outlineLvl"))
+        get_or_add(mppr, wq("jc")).set(wq("val"), "center")
+        set_p_spacing(mppr, before_pt=0.0, after_pt=2.5, line_multiple=1.15)
+        set_run_props(
+            get_or_add(meta_st, wq("rPr")),
+            contract.fonts,
+            size_pt=max(contract.body_size_pt - 1.5, 8.0),
+            color_hex=contract.text_color_hex,
+        )
 
     abs_st = _upsert_style(styles_root, "Abstract", "Abstract", based_on="Normal")
     appr = get_or_add(abs_st, wq("pPr"))
@@ -772,8 +1241,7 @@ def ensure_style_definitions(styles_root: etree._Element, contract: StyleContrac
         cst = _upsert_style(styles_root, cap_id, cap_name, based_on="Normal")
         cppr = get_or_add(cst, wq("pPr"))
         get_or_add(cppr, wq("jc")).set(wq("val"), "center")
-        if cppr.find(wq("keepNext")) is None:
-            etree.SubElement(cppr, wq("keepNext"))
+        get_or_add(cppr, wq("keepNext"))
         set_p_spacing(cppr, before_pt=6.0, after_pt=2.5, line_multiple=1.15)
         set_run_props(
             get_or_add(cst, wq("rPr")),
@@ -842,10 +1310,8 @@ def ensure_style_definitions(styles_root: etree._Element, contract: StyleContrac
     # Omit outlineLvl so Word's `TOC \u` field does not index its own heading.
     toc_hdr = _upsert_style(styles_root, "TOCHeading", "TOC Heading", based_on="Normal", next_style="Normal")
     th_ppr = get_or_add(toc_hdr, wq("pPr"))
-    if th_ppr.find(wq("keepNext")) is None:
-        etree.SubElement(th_ppr, wq("keepNext"))
-    if th_ppr.find(wq("keepLines")) is None:
-        etree.SubElement(th_ppr, wq("keepLines"))
+    get_or_add(th_ppr, wq("keepNext"))
+    get_or_add(th_ppr, wq("keepLines"))
     set_p_spacing(
         th_ppr,
         before_pt=contract.h1.space_before_pt,
@@ -865,20 +1331,52 @@ def ensure_style_definitions(styles_root: etree._Element, contract: StyleContrac
     cap_fig = _upsert_style(styles_root, "CaptionedFigure", "Captioned Figure", based_on="Normal", qformat=False)
     cf_ppr = get_or_add(cap_fig, wq("pPr"))
     get_or_add(cf_ppr, wq("jc")).set(wq("val"), "center")
-    if cf_ppr.find(wq("keepNext")) is None:
-        etree.SubElement(cf_ppr, wq("keepNext"))
+    get_or_add(cf_ppr, wq("keepNext"))
     set_p_spacing(cf_ppr, before_pt=6.0, after_pt=2.0, line_multiple=1.0)
 
     if contract.monochrome:
         sweep_monochrome_part(styles_root, contract.text_color_hex)
 
 
-def apply_page_geometry(sect_pr: etree._Element, contract: StyleContract) -> None:
-    """Apply A4/custom page geometry and margins to a w:sectPr node."""
+def apply_page_geometry(
+    sect_pr: etree._Element,
+    contract: StyleContract,
+    *,
+    preserve_orientation: bool = False,
+) -> None:
+    parent = sect_pr.getparent()
+    if parent is not None and parent.tag == wq("sectPrChange"):
+        return
+
     pg = contract.page
+    w_dxa = cm_to_dxa(pg.width_cm)
+    h_dxa = cm_to_dxa(pg.height_cm)
+
+    existing_pg_sz = sect_pr.find(wq("pgSz"))
+    is_landscape = False
+    if preserve_orientation and existing_pg_sz is not None:
+        orient = (existing_pg_sz.get(wq("orient")) or "").lower()
+        if orient == "landscape":
+            is_landscape = True
+        else:
+            try:
+                cur_w = int(existing_pg_sz.get(wq("w")) or 0)
+                cur_h = int(existing_pg_sz.get(wq("h")) or 0)
+                if cur_w > cur_h > 0:
+                    is_landscape = True
+            except ValueError:
+                pass
+
     pg_sz = get_or_add(sect_pr, wq("pgSz"))
-    pg_sz.set(wq("w"), str(cm_to_dxa(pg.width_cm)))
-    pg_sz.set(wq("h"), str(cm_to_dxa(pg.height_cm)))
+    if is_landscape:
+        pg_sz.set(wq("w"), str(max(w_dxa, h_dxa)))
+        pg_sz.set(wq("h"), str(min(w_dxa, h_dxa)))
+        pg_sz.set(wq("orient"), "landscape")
+    else:
+        pg_sz.set(wq("w"), str(min(w_dxa, h_dxa)) if preserve_orientation else str(w_dxa))
+        pg_sz.set(wq("h"), str(max(w_dxa, h_dxa)) if preserve_orientation else str(h_dxa))
+        if (pg_sz.get(wq("orient")) or "").lower() == "landscape":
+            pg_sz.attrib.pop(wq("orient"), None)
 
     pg_mar = get_or_add(sect_pr, wq("pgMar"))
     pg_mar.set(wq("top"), str(cm_to_dxa(pg.top_margin_cm)))

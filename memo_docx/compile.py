@@ -25,11 +25,13 @@ def compile_memo(options: CompileOptions) -> dict[str, object]:
         raise FileNotFoundError(f"Input Markdown file not found: {options.input_md}")
 
     base_dir = options.input_md.parent.resolve()
+    allowed_files: set[Path] | None = None
     if options.verify_hashes_manifest is not None:
-        verify_hash_manifest(options.verify_hashes_manifest, base_dir)
+        verified = verify_hash_manifest(options.verify_hashes_manifest, base_dir)
+        allowed_files = {(base_dir / rel).resolve() for rel in verified}
 
     raw_md = options.input_md.read_text(encoding="utf-8")
-    resolved_md = resolve_data_directives(raw_md, base_dir)
+    resolved_md = resolve_data_directives(raw_md, base_dir, allowed_files=allowed_files)
 
     if options.emit_resolved_md is not None:
         options.emit_resolved_md.parent.mkdir(parents=True, exist_ok=True)
@@ -86,17 +88,18 @@ def compile_memo(options: CompileOptions) -> dict[str, object]:
             include_toc=options.include_toc,
             toc_depth=options.toc_depth,
         )
+
+        qa_dict: dict[str, object] | None = None
+        if options.run_qa:
+            qa_report = validate_docx(tmp_out, contract, target_label=str(options.output_docx))
+            qa_dict = qa_report.to_dict()
+            if not qa_report.passed:
+                raise QaValidationError(qa_report)
+
         os.replace(tmp_out, options.output_docx)
     finally:
         if tmp_out.exists():
             tmp_out.unlink(missing_ok=True)
-
-    qa_dict: dict[str, object] | None = None
-    if options.run_qa:
-        qa_report = validate_docx(options.output_docx, contract)
-        qa_dict = qa_report.to_dict()
-        if not qa_report.passed:
-            raise QaValidationError(qa_report)
 
     return {
         "output_docx": str(options.output_docx),

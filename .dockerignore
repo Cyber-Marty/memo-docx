@@ -1,0 +1,16 @@
+.git/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.audit/
+__pycache__/
+*.py[cod]
+dist/
+build/
+*.egg-info/
+demo-compendium/out/
+demo-compendium/*/out/
+ci-artifacts/
+tmp/
+*.tmp
+~$*.docx

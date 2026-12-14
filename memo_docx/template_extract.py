@@ -1,8 +1,8 @@
-"""Extract a StyleContract JSON and clean reference .docx from an exemplar .docx."""
-
 from __future__ import annotations
 
+import posixpath
 import re
+import urllib.parse
 from pathlib import Path
 
 from lxml import etree
@@ -17,6 +17,8 @@ from memo_docx.models import (
     StyleContract,
 )
 from memo_docx.ooxml import (
+    PKG_REL_NS,
+    R_NS,
     is_equation_layout_table,
     mq,
     pack_docx_atomic,
@@ -26,7 +28,27 @@ from memo_docx.ooxml import (
     wq,
 )
 
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
 _HEX6_RE = re.compile(r"^[0-9A-Fa-f]{6}$")
+_REVISION_HISTORY_TAGS = frozenset(
+    {
+        wq("del"),
+        wq("pPrChange"),
+        wq("rPrChange"),
+        wq("tblPrChange"),
+        wq("tcPrChange"),
+        wq("sectPrChange"),
+    }
+)
+_EXEMPLAR_LEAKAGE_PARTS = (
+    "word/comments.xml",
+    "word/commentsExtended.xml",
+    "word/commentsIds.xml",
+    "word/commentsExtensible.xml",
+    "word/footnotes.xml",
+    "word/endnotes.xml",
+)
 
 
 def _dxa_to_cm(raw: str | None, default: float) -> float:
@@ -120,8 +142,6 @@ def _extract_page_geometry(doc_root: etree._Element) -> PageGeometry:
 
 
 class _StyleIndex:
-    """Lookup styles by styleId or lowercased display name with basedOn resolution."""
-
     def __init__(self, styles_root: etree._Element | None) -> None:
         self.by_id: dict[str, etree._Element] = {}
         self.by_name: dict[str, etree._Element] = {}
@@ -177,7 +197,74 @@ class _StyleIndex:
         return nodes
 
 
-def _resolve_font_attr(rpr_nodes: list[etree._Element], attrs: tuple[str, ...]) -> str | None:
+def _in_revision_history(el: etree._Element) -> bool:
+    cur = el.getparent()
+    while cur is not None:
+        if cur.tag in _REVISION_HISTORY_TAGS:
+            return True
+        cur = cur.getparent()
+    return False
+
+
+def _parse_theme_fonts(theme_root: etree._Element | None) -> dict[str, str]:
+    fonts: dict[str, str] = {}
+    if theme_root is None:
+        return fonts
+    for kind in ("major", "minor"):
+        grp = theme_root.find(f".//{{{A_NS}}}{kind}Font")
+        if grp is None:
+            continue
+        latin_el = grp.find(f"{{{A_NS}}}latin")
+        if latin_el is not None:
+            tf = (latin_el.get("typeface") or "").strip()
+            if tf:
+                fonts[f"{kind}_latin"] = tf
+        ea_tf = ""
+        ea_el = grp.find(f"{{{A_NS}}}ea")
+        if ea_el is not None:
+            ea_tf = (ea_el.get("typeface") or "").strip()
+        if not ea_tf:
+            for script in ("Hans", "Hant", "Jpan"):
+                for f_el in grp.findall(f"{{{A_NS}}}font"):
+                    if f_el.get("script") == script:
+                        cand = (f_el.get("typeface") or "").strip()
+                        if cand:
+                            ea_tf = cand
+                            break
+                if ea_tf:
+                    break
+        if ea_tf:
+            fonts[f"{kind}_ea"] = ea_tf
+        cs_el = grp.find(f"{{{A_NS}}}cs")
+        if cs_el is not None:
+            tf = (cs_el.get("typeface") or "").strip()
+            if tf:
+                fonts[f"{kind}_cs"] = tf
+    return fonts
+
+
+def _resolve_theme_font(theme_attr_val: str, theme_fonts: dict[str, str]) -> str | None:
+    low = theme_attr_val.strip().lower()
+    if low.startswith("major"):
+        bucket = "major"
+    elif low.startswith("minor"):
+        bucket = "minor"
+    else:
+        return None
+    if "eastasia" in low:
+        return theme_fonts.get(f"{bucket}_ea")
+    if "bidi" in low:
+        return theme_fonts.get(f"{bucket}_cs") or theme_fonts.get(f"{bucket}_latin")
+    return theme_fonts.get(f"{bucket}_latin")
+
+
+def _resolve_font_attr(
+    rpr_nodes: list[etree._Element],
+    attrs: tuple[str, ...],
+    *,
+    theme_attrs: tuple[str, ...] = (),
+    theme_fonts: dict[str, str] | None = None,
+) -> str | None:
     for rpr in rpr_nodes:
         rf = rpr.find(wq("rFonts"))
         if rf is None:
@@ -186,6 +273,13 @@ def _resolve_font_attr(rpr_nodes: list[etree._Element], attrs: tuple[str, ...]) 
             val = rf.get(wq(attr))
             if val:
                 return val
+        if theme_fonts:
+            for t_attr in theme_attrs:
+                t_val = rf.get(wq(t_attr))
+                if t_val:
+                    resolved = _resolve_theme_font(t_val, theme_fonts)
+                    if resolved:
+                        return resolved
     return None
 
 
@@ -268,15 +362,41 @@ def _extract_font_stack(
     idx: _StyleIndex,
     doc_root: etree._Element,
     settings_root: etree._Element | None,
+    theme_fonts: dict[str, str] | None = None,
 ) -> FontStack:
     defaults = FontStack()
     normal_rprs = idx.resolve_rpr_nodes(idx.find("Normal", "normal"))
-    latin = _resolve_font_attr(normal_rprs, ("ascii", "hAnsi")) or defaults.latin
-    east_asia = _resolve_font_attr(normal_rprs, ("eastAsia",)) or defaults.east_asia
+    latin = (
+        _resolve_font_attr(
+            normal_rprs,
+            ("ascii", "hAnsi"),
+            theme_attrs=("asciiTheme", "hAnsiTheme"),
+            theme_fonts=theme_fonts,
+        )
+        or defaults.latin
+    )
+    east_asia = (
+        _resolve_font_attr(
+            normal_rprs,
+            ("eastAsia",),
+            theme_attrs=("eastAsiaTheme",),
+            theme_fonts=theme_fonts,
+        )
+        or defaults.east_asia
+    )
     math_font = _extract_math_font(doc_root, settings_root, defaults.math)
 
     code_st = idx.find("SourceCode", "Source Code", "VerbatimChar", "Verbatim Char")
-    mono = _resolve_font_attr(idx.resolve_rpr_nodes(code_st), ("ascii", "hAnsi")) if code_st is not None else None
+    mono = (
+        _resolve_font_attr(
+            idx.resolve_rpr_nodes(code_st),
+            ("ascii", "hAnsi"),
+            theme_attrs=("asciiTheme", "hAnsiTheme"),
+            theme_fonts=theme_fonts,
+        )
+        if code_st is not None
+        else None
+    )
 
     return FontStack(
         latin=latin,
@@ -294,6 +414,8 @@ def _extract_heading_spec(
     candidates: tuple[str, ...],
     default: HeadingSpec,
     body_size_pt: float,
+    *,
+    monochrome: bool = True,
 ) -> HeadingSpec:
     st = idx.find(*candidates)
     if st is None:
@@ -306,6 +428,7 @@ def _extract_heading_spec(
     bold = _resolve_bool_rpr(rprs, "b")
     italic = _resolve_bool_rpr(rprs, "i")
     before_pt, after_pt, line_mult = _resolve_spacing(pprs, size_pt or body_size_pt)
+    color_hex = None if monochrome else _resolve_color_hex(rprs)
 
     bottom_border: int | None = None
     for ppr in pprs:
@@ -327,19 +450,25 @@ def _extract_heading_spec(
         space_after_pt=default.space_after_pt if after_pt is None else after_pt,
         line_spacing=default.line_spacing if line_mult is None else line_mult,
         bottom_border_eighth_pt=bottom_border,
+        color_hex=color_hex,
     )
 
 
-def _border_sz(bdr_container: etree._Element | None, edge: str) -> int | None:
+def _has_active_border(bdr_container: etree._Element | None, edge: str) -> bool:
     if bdr_container is None:
-        return None
+        return False
     el = bdr_container.find(wq(edge))
     if el is None:
-        return None
+        return False
     val = (el.get(wq("val")) or "").lower()
-    if val in ("", "nil", "none"):
+    return val not in ("", "nil", "none")
+
+
+def _border_sz(bdr_container: etree._Element | None, edge: str) -> int | None:
+    if not _has_active_border(bdr_container, edge):
         return None
-    return _parse_int(el.get(wq("sz")))
+    el = bdr_container.find(wq(edge))
+    return _parse_int(el.get(wq("sz"))) if el is not None else None
 
 
 def _row_first_font_pt(row: etree._Element) -> float | None:
@@ -356,6 +485,8 @@ def _row_first_font_pt(row: etree._Element) -> float | None:
 
 def _has_real_shading(root: etree._Element) -> bool:
     for shd in root.findall(f".//{wq('shd')}"):
+        if _in_revision_history(shd):
+            continue
         val = (shd.get(wq("val")) or "").lower()
         fill = (shd.get(wq("fill")) or "").strip().lstrip("#").upper()
         if val in ("nil", "none"):
@@ -366,18 +497,42 @@ def _has_real_shading(root: etree._Element) -> bool:
     return False
 
 
-def _extract_booktabs(doc_root: etree._Element) -> BooktabsSpec:
-    defaults = BooktabsSpec()
-    target_tbl: etree._Element | None = None
-    for tbl in doc_root.findall(f".//{wq('tbl')}"):
-        if is_equation_layout_table(tbl):
-            continue
-        if len(tbl.findall(wq("tr"))) >= 2:
-            target_tbl = tbl
-            break
+def _table_has_vertical_rules(tbl: etree._Element, idx: _StyleIndex | None = None) -> bool:
+    tblpr = tbl.find(wq("tblPr"))
+    tbl_bdrs = tblpr.find(wq("tblBorders")) if tblpr is not None else None
+    for side in ("left", "right", "insideV"):
+        if _has_active_border(tbl_bdrs, side):
+            return True
+    for bdrs in tbl.findall(f".//{wq('tcBorders')}"):
+        if _has_active_border(bdrs, "left") or _has_active_border(bdrs, "right"):
+            return True
+    if idx is not None and tblpr is not None:
+        tbl_style_el = tblpr.find(wq("tblStyle"))
+        if tbl_style_el is not None:
+            sid = tbl_style_el.get(wq("val"))
+            st = idx.find(sid) if sid else None
+            if st is not None:
+                st_bdrs = st.find(f"{wq('tblPr')}/{wq('tblBorders')}")
+                if st_bdrs is not None:
+                    for side in ("left", "right", "insideV"):
+                        if _has_active_border(st_bdrs, side):
+                            override = tbl_bdrs.find(wq(side)) if tbl_bdrs is not None else None
+                            ov_val = (override.get(wq("val")) or "").lower() if override is not None else ""
+                            if ov_val not in ("nil", "none"):
+                                return True
+    return False
 
-    if target_tbl is None:
+
+def _extract_booktabs(doc_root: etree._Element, idx: _StyleIndex | None = None) -> BooktabsSpec:
+    defaults = BooktabsSpec()
+    data_tables = [
+        tbl
+        for tbl in doc_root.findall(f".//{wq('tbl')}")
+        if not is_equation_layout_table(tbl) and len(tbl.findall(wq("tr"))) >= 2
+    ]
+    if not data_tables:
         return defaults
+    target_tbl = data_tables[0]
 
     rows = target_tbl.findall(wq("tr"))
     first_row = rows[0]
@@ -415,16 +570,8 @@ def _extract_booktabs(doc_root: etree._Element) -> BooktabsSpec:
             tb_pad = _parse_int(top_el.get(wq("w")) if top_el is not None else None) or tb_pad
             lr_pad = _parse_int(left_el.get(wq("w")) if left_el is not None else None) or lr_pad
 
-    has_vertical = False
-    if _border_sz(tbl_bdrs, "left") or _border_sz(tbl_bdrs, "right") or _border_sz(tbl_bdrs, "insideV"):
-        has_vertical = True
-    if not has_vertical:
-        for bdrs in target_tbl.findall(f".//{wq('tcBorders')}"):
-            if _border_sz(bdrs, "left") or _border_sz(bdrs, "right"):
-                has_vertical = True
-                break
-
-    has_shading = _has_real_shading(target_tbl)
+    has_vertical = any(_table_has_vertical_rules(tbl, idx) for tbl in data_tables)
+    has_shading = any(_has_real_shading(tbl) for tbl in data_tables)
     repeat_hdr = first_row.find(f"{wq('trPr')}/{wq('tblHeader')}") is not None
     cant_split = any(r.find(f"{wq('trPr')}/{wq('cantSplit')}") is not None for r in rows)
 
@@ -443,17 +590,75 @@ def _extract_booktabs(doc_root: etree._Element) -> BooktabsSpec:
     )
 
 
-def _is_document_monochrome(roots: list[etree._Element]) -> bool:
-    for root in roots:
+def _collect_referenced_style_ids(
+    content_roots: list[etree._Element],
+    idx: _StyleIndex,
+) -> set[str]:
+    seeds: set[str] = {"Normal"}
+    for root in content_roots:
+        for tag_name in ("pStyle", "rStyle", "tblStyle"):
+            for el in root.findall(f".//{wq(tag_name)}"):
+                if _in_revision_history(el):
+                    continue
+                val = el.get(wq("val"))
+                if val:
+                    seeds.add(val)
+
+    resolved: set[str] = set()
+    for sid in seeds:
+        for st in idx.chain(idx.by_id.get(sid)):
+            st_id = st.get(wq("styleId"))
+            if st_id:
+                resolved.add(st_id)
+    return resolved
+
+
+def _is_document_monochrome(
+    content_roots: list[etree._Element],
+    styles_root: etree._Element | None,
+    idx: _StyleIndex,
+) -> bool:
+    inspected: list[etree._Element] = list(content_roots)
+    if styles_root is not None:
+        doc_defaults = styles_root.find(wq("docDefaults"))
+        if doc_defaults is not None:
+            inspected.append(doc_defaults)
+        ref_ids = _collect_referenced_style_ids(content_roots, idx)
+        for st in styles_root.findall(wq("style")):
+            if st.get(wq("styleId")) in ref_ids:
+                inspected.append(st)
+
+    for root in inspected:
         if _has_real_shading(root):
             return False
         for hl in root.findall(f".//{wq('highlight')}"):
+            if _in_revision_history(hl):
+                continue
             if (hl.get(wq("val")) or "").lower() not in ("", "none"):
                 return False
         for col in root.findall(f".//{wq('color')}"):
+            if _in_revision_history(col):
+                continue
             val = col.get(wq("val"))
             if val and not _is_monochrome_hex(val):
                 return False
+            theme = col.get(wq("themeColor"))
+            if theme and theme.lower() not in ("text1", "dk1"):
+                return False
+        for bdr_grp in ("pBdr", "tblBorders", "tcBorders", "pgBorders"):
+            for grp in root.findall(f".//{wq(bdr_grp)}"):
+                if _in_revision_history(grp):
+                    continue
+                for edge in grp:
+                    val = (edge.get(wq("val")) or "").lower()
+                    if val in ("", "nil", "none"):
+                        continue
+                    color = edge.get(wq("color"))
+                    if color and not _is_monochrome_hex(color):
+                        return False
+                    theme = edge.get(wq("themeColor"))
+                    if theme and theme.lower() not in ("text1", "dk1"):
+                        return False
     return True
 
 
@@ -485,13 +690,199 @@ def _clear_body_keep_sectpr(doc_root: etree._Element) -> None:
         body.append(final_sect)
 
 
+def _resolve_rel_target(rels_path: str, target: str) -> str | None:
+    clean = target.split("#", 1)[0].strip()
+    if not clean:
+        return None
+    if clean.startswith("/"):
+        return posixpath.normpath(clean.lstrip("/"))
+    if rels_path == "_rels/.rels":
+        base_dir = ""
+    elif "/_rels/" in rels_path:
+        base_dir = rels_path.split("/_rels/", 1)[0]
+    else:
+        base_dir = posixpath.dirname(rels_path)
+    joined = posixpath.join(base_dir, clean) if base_dir else clean
+    return posixpath.normpath(joined)
+
+
+def _prune_exemplar_leakage(staging: Path, doc_root: etree._Element) -> None:
+    word_dir = staging / "word"
+    deleted_parts: set[str] = set(_EXEMPLAR_LEAKAGE_PARTS)
+    for rel_part in _EXEMPLAR_LEAKAGE_PARTS:
+        part_file = staging / rel_part
+        if part_file.is_file():
+            part_file.unlink()
+        part_rels = word_dir / "_rels" / f"{Path(rel_part).name}.rels"
+        if part_rels.is_file():
+            part_rels.unlink()
+
+    remaining_doc_rids: set[str] = set()
+    r_prefix = f"{{{R_NS}}}"
+    for el in doc_root.iter():
+        for attr_name, attr_val in el.attrib.items():
+            if attr_name.startswith(r_prefix) and attr_val:
+                remaining_doc_rids.add(attr_val)
+
+    rel_tag = f"{{{PKG_REL_NS}}}Relationship"
+    doc_rels_path = word_dir / "_rels" / "document.xml.rels"
+    if doc_rels_path.is_file():
+        doc_rels_root = parse_xml_bytes(doc_rels_path.read_bytes())
+        for rel in list(doc_rels_root.findall(rel_tag)):
+            target = rel.get("Target") or ""
+            target_mode = (rel.get("TargetMode") or "").lower()
+            rel_type = rel.get("Type") or ""
+            rid = rel.get("Id") or ""
+            resolved = (
+                _resolve_rel_target("word/_rels/document.xml.rels", target)
+                if target_mode != "external"
+                else None
+            )
+            if resolved in deleted_parts or rel_type.endswith(
+                ("/comments", "/commentsExtended", "/commentsIds", "/commentsExtensible", "/footnotes", "/endnotes")
+            ):
+                doc_rels_root.remove(rel)
+            elif rel_type.endswith(("/hyperlink", "/image")) or (
+                resolved is not None and resolved.startswith("word/media/")
+            ):
+                if rid not in remaining_doc_rids:
+                    doc_rels_root.remove(rel)
+        doc_rels_path.write_bytes(serialize_xml(doc_rels_root))
+
+    referenced_targets: set[str] = set()
+    for rels_file in staging.rglob("*.rels"):
+        if not rels_file.is_file():
+            continue
+        rels_rel_posix = rels_file.relative_to(staging).as_posix()
+        rels_root = parse_xml_bytes(rels_file.read_bytes())
+        for rel in rels_root.findall(rel_tag):
+            if (rel.get("TargetMode") or "").lower() == "external":
+                continue
+            resolved = _resolve_rel_target(rels_rel_posix, rel.get("Target") or "")
+            if resolved is not None:
+                referenced_targets.add(resolved)
+                referenced_targets.add(urllib.parse.unquote(resolved))
+
+    media_dir = word_dir / "media"
+    if media_dir.is_dir():
+        for media_file in list(media_dir.rglob("*")):
+            if not media_file.is_file():
+                continue
+            arc_name = media_file.relative_to(staging).as_posix()
+            if arc_name not in referenced_targets:
+                media_file.unlink()
+                deleted_parts.add(arc_name)
+
+    ct_path = staging / "[Content_Types].xml"
+    if ct_path.is_file():
+        ct_root = parse_xml_bytes(ct_path.read_bytes())
+        for ov in list(ct_root):
+            if ov.tag.endswith("}Override") or ov.tag == "Override":
+                part_name = (ov.get("PartName") or "").lstrip("/")
+                if part_name in deleted_parts:
+                    ct_root.remove(ov)
+        ct_path.write_bytes(serialize_xml(ct_root))
+
+
+def _extract_contract_from_staging(
+    staging: Path,
+    source_docx: Path,
+    template_name: str,
+) -> tuple[StyleContract, etree._Element, Path]:
+    defaults = StyleContract(name=template_name, description="")
+    word_dir = staging / "word"
+    doc_path = word_dir / "document.xml"
+    styles_path = word_dir / "styles.xml"
+    settings_path = word_dir / "settings.xml"
+    theme_path = word_dir / "theme" / "theme1.xml"
+
+    doc_root = parse_xml_bytes(doc_path.read_bytes())
+    styles_root = parse_xml_bytes(styles_path.read_bytes()) if styles_path.exists() else None
+    settings_root = parse_xml_bytes(settings_path.read_bytes()) if settings_path.exists() else None
+    theme_root = parse_xml_bytes(theme_path.read_bytes()) if theme_path.exists() else None
+
+    header_roots = [parse_xml_bytes(p.read_bytes()) for p in sorted(word_dir.glob("header*.xml"))]
+    footer_roots = [parse_xml_bytes(p.read_bytes()) for p in sorted(word_dir.glob("footer*.xml"))]
+
+    idx = _StyleIndex(styles_root)
+    theme_fonts = _parse_theme_fonts(theme_root)
+    page = _extract_page_geometry(doc_root)
+    fonts = _extract_font_stack(idx, doc_root, settings_root, theme_fonts=theme_fonts)
+
+    normal_st = idx.find("Normal", "normal")
+    normal_rprs = idx.resolve_rpr_nodes(normal_st)
+    normal_pprs = idx.resolve_ppr_nodes(normal_st)
+
+    body_size_pt = _resolve_size_pt(normal_rprs) or defaults.body_size_pt
+    _, body_after_pt, body_line = _resolve_spacing(normal_pprs, body_size_pt)
+    text_color_hex = _resolve_color_hex(normal_rprs) or defaults.text_color_hex
+
+    content_roots = [doc_root, *header_roots, *footer_roots]
+    monochrome = _is_document_monochrome(content_roots, styles_root, idx)
+
+    h1 = _extract_heading_spec(idx, ("Heading1", "heading 1"), defaults.h1, body_size_pt, monochrome=monochrome)
+    h2 = _extract_heading_spec(idx, ("Heading2", "heading 2"), defaults.h2, body_size_pt, monochrome=monochrome)
+    h3 = _extract_heading_spec(idx, ("Heading3", "heading 3"), defaults.h3, body_size_pt, monochrome=monochrome)
+    booktabs = _extract_booktabs(doc_root, idx)
+
+    def _style_size(cands: tuple[str, ...], fallback: float) -> float:
+        st = idx.find(*cands)
+        if st is None:
+            return fallback
+        return _resolve_size_pt(idx.resolve_rpr_nodes(st)) or fallback
+
+    title_size = _style_size(("Title", "title"), defaults.title_size_pt)
+    subtitle_size = _style_size(("Subtitle", "subtitle"), defaults.subtitle_size_pt)
+    abstract_size = _style_size(("Abstract", "abstract"), defaults.abstract_size_pt)
+    caption_size = _style_size(("Caption", "TableCaption", "caption"), defaults.caption_size_pt)
+    note_size = _style_size(("TableNote", "tablenote"), defaults.note_size_pt)
+    header_size = _first_part_font_pt(header_roots) or _style_size(("Header", "header"), defaults.header_size_pt)
+    footer_size = _first_part_font_pt(footer_roots) or _style_size(("Footer", "footer"), defaults.footer_size_pt)
+
+    eq_num_w = min(defaults.equation_num_width_cm, round(page.content_width_cm * 0.25, 2))
+
+    contract = StyleContract(
+        name=template_name,
+        description=f"Extracted template contract from {source_docx.name}.",
+        monochrome=monochrome,
+        text_color_hex=text_color_hex,
+        body_size_pt=body_size_pt,
+        body_line_spacing=body_line if body_line is not None else defaults.body_line_spacing,
+        body_space_after_pt=body_after_pt if body_after_pt is not None else defaults.body_space_after_pt,
+        title_size_pt=title_size,
+        subtitle_size_pt=subtitle_size,
+        abstract_size_pt=abstract_size,
+        caption_size_pt=caption_size,
+        note_size_pt=note_size,
+        header_size_pt=header_size,
+        footer_size_pt=footer_size,
+        equation_num_width_cm=eq_num_w,
+        page=page,
+        fonts=fonts,
+        booktabs=booktabs,
+        h1=h1,
+        h2=h2,
+        h3=h3,
+    )
+    contract.validate()
+    return contract, doc_root, doc_path
+
+
+def extract_contract(source_docx: Path, *, name: str | None = None) -> StyleContract:
+    if not source_docx.exists():
+        raise FileNotFoundError(f"Source .docx does not exist: {source_docx}")
+    template_name = (name if name is not None else source_docx.stem).strip() or "extracted"
+    with unpacked_docx(source_docx) as staging:
+        contract, _, _ = _extract_contract_from_staging(staging, source_docx, template_name)
+    return contract
+
+
 def extract_template(
     source_docx: Path,
     output_dir: Path,
     *,
     name: str | None = None,
 ) -> tuple[Path, Path]:
-    """Extract a validated StyleContract JSON and clean empty-body reference .docx."""
     if not source_docx.exists():
         raise FileNotFoundError(f"Source .docx does not exist: {source_docx}")
 
@@ -499,83 +890,8 @@ def extract_template(
     if not template_name:
         raise ValueError("Template name must not be empty.")
 
-    defaults = StyleContract(name=template_name, description="")
-
     with unpacked_docx(source_docx) as staging:
-        word_dir = staging / "word"
-        doc_path = word_dir / "document.xml"
-        styles_path = word_dir / "styles.xml"
-        settings_path = word_dir / "settings.xml"
-
-        doc_root = parse_xml_bytes(doc_path.read_bytes())
-        styles_root = parse_xml_bytes(styles_path.read_bytes()) if styles_path.exists() else None
-        settings_root = parse_xml_bytes(settings_path.read_bytes()) if settings_path.exists() else None
-
-        header_roots = [parse_xml_bytes(p.read_bytes()) for p in sorted(word_dir.glob("header*.xml"))]
-        footer_roots = [parse_xml_bytes(p.read_bytes()) for p in sorted(word_dir.glob("footer*.xml"))]
-
-        idx = _StyleIndex(styles_root)
-        page = _extract_page_geometry(doc_root)
-        fonts = _extract_font_stack(idx, doc_root, settings_root)
-
-        normal_st = idx.find("Normal", "normal")
-        normal_rprs = idx.resolve_rpr_nodes(normal_st)
-        normal_pprs = idx.resolve_ppr_nodes(normal_st)
-
-        body_size_pt = _resolve_size_pt(normal_rprs) or defaults.body_size_pt
-        _, body_after_pt, body_line = _resolve_spacing(normal_pprs, body_size_pt)
-        text_color_hex = _resolve_color_hex(normal_rprs) or defaults.text_color_hex
-
-        color_check_roots = [doc_root, *header_roots, *footer_roots]
-        if styles_root is not None:
-            color_check_roots.append(styles_root)
-        monochrome = _is_document_monochrome(color_check_roots)
-
-        h1 = _extract_heading_spec(idx, ("Heading1", "heading 1"), defaults.h1, body_size_pt)
-        h2 = _extract_heading_spec(idx, ("Heading2", "heading 2"), defaults.h2, body_size_pt)
-        h3 = _extract_heading_spec(idx, ("Heading3", "heading 3"), defaults.h3, body_size_pt)
-        booktabs = _extract_booktabs(doc_root)
-
-        def _style_size(cands: tuple[str, ...], fallback: float) -> float:
-            st = idx.find(*cands)
-            if st is None:
-                return fallback
-            return _resolve_size_pt(idx.resolve_rpr_nodes(st)) or fallback
-
-        title_size = _style_size(("Title", "title"), defaults.title_size_pt)
-        subtitle_size = _style_size(("Subtitle", "subtitle"), defaults.subtitle_size_pt)
-        abstract_size = _style_size(("Abstract", "abstract"), defaults.abstract_size_pt)
-        caption_size = _style_size(("Caption", "TableCaption", "caption"), defaults.caption_size_pt)
-        note_size = _style_size(("TableNote", "tablenote"), defaults.note_size_pt)
-        header_size = _first_part_font_pt(header_roots) or _style_size(("Header", "header"), defaults.header_size_pt)
-        footer_size = _first_part_font_pt(footer_roots) or _style_size(("Footer", "footer"), defaults.footer_size_pt)
-
-        eq_num_w = min(defaults.equation_num_width_cm, round(page.content_width_cm * 0.25, 2))
-
-        contract = StyleContract(
-            name=template_name,
-            description=f"Extracted template contract from {source_docx.name}.",
-            monochrome=monochrome,
-            text_color_hex=text_color_hex,
-            body_size_pt=body_size_pt,
-            body_line_spacing=body_line if body_line is not None else defaults.body_line_spacing,
-            body_space_after_pt=body_after_pt if body_after_pt is not None else defaults.body_space_after_pt,
-            title_size_pt=title_size,
-            subtitle_size_pt=subtitle_size,
-            abstract_size_pt=abstract_size,
-            caption_size_pt=caption_size,
-            note_size_pt=note_size,
-            header_size_pt=header_size,
-            footer_size_pt=footer_size,
-            equation_num_width_cm=eq_num_w,
-            page=page,
-            fonts=fonts,
-            booktabs=booktabs,
-            h1=h1,
-            h2=h2,
-            h3=h3,
-        )
-        contract.validate()
+        contract, doc_root, doc_path = _extract_contract_from_staging(staging, source_docx, template_name)
 
         output_dir.mkdir(parents=True, exist_ok=True)
         contract_json_path = output_dir / f"{template_name}.json"
@@ -585,6 +901,7 @@ def extract_template(
 
         _clear_body_keep_sectpr(doc_root)
         doc_path.write_bytes(serialize_xml(doc_root))
+        _prune_exemplar_leakage(staging, doc_root)
         pack_docx_atomic(staging, reference_docx_path)
 
     return contract_json_path, reference_docx_path

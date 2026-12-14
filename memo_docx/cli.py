@@ -1,8 +1,7 @@
-"""Unified CLI entry point for memo-docx."""
-
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import json
 import sys
@@ -29,6 +28,13 @@ from memo_docx.render import (
     make_before_after_diff,
     render_and_inspect,
 )
+from memo_docx.scaffold import (
+    SKILL_TARGETS,
+    build_hash_manifest,
+    init_project,
+    install_skill,
+    qa_recovery_hints,
+)
 from memo_docx.template_extract import extract_template
 
 
@@ -44,9 +50,11 @@ def _emit(payload: dict[str, Any], *, as_json: bool) -> None:
 
 
 def _cmd_compile(args: argparse.Namespace) -> int:
+    inp = Path(args.input)
+    out = Path(args.output) if args.output else inp.with_suffix(".docx")
     opts = CompileOptions(
-        input_md=Path(args.input),
-        output_docx=Path(args.output),
+        input_md=inp,
+        output_docx=out,
         preset=args.preset,
         contract_path=Path(args.contract) if args.contract else None,
         reference_docx=Path(args.reference_doc) if args.reference_doc else None,
@@ -65,17 +73,29 @@ def _cmd_compile(args: argparse.Namespace) -> int:
 
 
 def _cmd_remediate(args: argparse.Namespace) -> int:
+    inp = Path(args.input)
+    if args.output:
+        out = Path(args.output)
+    else:
+        suffix_tag = "redline" if args.redline else "remediated"
+        out = inp.with_name(f"{inp.stem}.{suffix_tag}.docx")
+    preset_name = args.preset if args.preset is not None else "monograph"
+    preserve_layout = bool(
+        args.surgical or (args.no_monochrome and args.preset is None and not args.contract)
+    )
     opts = RemediateOptions(
-        input_docx=Path(args.input),
-        output_docx=Path(args.output),
-        preset=args.preset,
+        input_docx=inp,
+        output_docx=out,
+        preset=preset_name,
         contract_path=Path(args.contract) if args.contract else None,
         redline=args.redline,
         author=args.author,
         convert_latex_math=not args.no_latex,
-        normalize_tables=not args.no_tables,
-        normalize_headings=not args.no_headings,
-        enforce_monochrome=not args.no_monochrome,
+        normalize_tables=not (args.no_tables or args.surgical),
+        normalize_headings=not (args.no_headings or args.surgical),
+        enforce_monochrome=not (args.no_monochrome or args.surgical),
+        surgical=args.surgical,
+        preserve_source_layout=preserve_layout,
         run_qa=not args.no_qa,
     )
     result = remediate_docx(opts)
@@ -88,13 +108,37 @@ def _cmd_qa(args: argparse.Namespace) -> int:
         preset=args.preset,
         contract_path=Path(args.contract) if args.contract else None,
     )
+    if args.no_monochrome or args.surgical:
+        contract = dataclasses.replace(
+            contract,
+            monochrome=False,
+            booktabs=dataclasses.replace(contract.booktabs, forbid_shading=False),
+        )
+    disabled_rules: set[str] = set()
+    if args.no_tables or args.surgical:
+        disabled_rules.update({"BOOKTABS_RULES", "BOOKTABS_WIDTH_EXACT"})
+    if args.no_latex:
+        disabled_rules.add("TEXT_ZERO_STRAY_MARKDOWN")
+    if args.no_headings or args.surgical:
+        disabled_rules.add("STYLE_REAL_HEADINGS")
+    if args.surgical:
+        disabled_rules.add("STYLE_DIRECT_FMT_RATIO")
+
     report = validate_docx(
         Path(args.target),
         contract,
         original_docx=Path(args.original) if args.original else None,
         strict=args.strict,
+        disabled_rules=disabled_rules,
     )
-    _emit(report.to_dict(), as_json=args.json)
+    payload = report.to_dict()
+    hints = qa_recovery_hints(report) if not report.passed else []
+    if hints:
+        payload["hints"] = hints
+    _emit(payload, as_json=args.json)
+    if not args.json and hints:
+        for h in hints:
+            print(f"hint: {h}", file=sys.stderr)
     return 0 if report.passed else 1
 
 
@@ -148,8 +192,40 @@ def _cmd_extract_template(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    payload = init_project(
+        Path(args.directory),
+        template=args.template,
+        force=args.force,
+    )
+    _emit(payload, as_json=args.json)
+    return 0
+
+
+def _cmd_hash(args: argparse.Namespace) -> int:
+    payload = build_hash_manifest(
+        [Path(p) for p in args.paths],
+        output_path=Path(args.output) if args.output else None,
+        base_dir=Path(args.base_dir) if args.base_dir else None,
+        prefix_len=args.prefix_len,
+    )
+    _emit(payload, as_json=args.json)
+    return 0
+
+
+def _cmd_install_skill(args: argparse.Namespace) -> int:
+    payload = install_skill(
+        target=args.target,
+        global_install=args.global_install,
+        dest=Path(args.dest) if args.dest else None,
+    )
+    _emit(payload, as_json=args.json)
+    return 0
+
+
 def _cmd_build_presets(args: argparse.Namespace) -> int:
-    paths = rebuild_all_preset_reference_docs()
+    out_dir = Path(args.output_dir) if getattr(args, "output_dir", None) else None
+    paths = rebuild_all_preset_reference_docs(output_dir=out_dir)
     _emit({"built": [str(p) for p in paths]}, as_json=args.json)
     return 0
 
@@ -158,7 +234,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     pandoc_path: str | None = None
     try:
         pandoc_path = get_pandoc_binary()
-    except RuntimeError:
+    except (FileNotFoundError, OSError, RuntimeError):
         pandoc_path = None
 
     soffice = find_soffice()
@@ -180,6 +256,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "pdftoppm": str(pdftoppm) if pdftoppm else None,
         "word_com_available": has_win32com,
         "presets": presets_ok,
+        "csl_aliases": ["en-author-date", "en-numeric", "zh-gbt7714"],
         "csl_styles": csl_files,
         "lua_filter_present": lua_ok,
         "ready_for_compile": bool(pandoc_path and lua_ok and all(presets_ok.values())),
@@ -199,7 +276,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_compile = sub.add_parser("compile", help="Compile Markdown + CSV + BibTeX into an academic .docx.")
     p_compile.add_argument("input", help="Input Markdown file.")
-    p_compile.add_argument("-o", "--output", required=True, help="Output .docx path.")
+    p_compile.add_argument("-o", "--output", help="Output .docx path (defaults to <input>.docx).")
     p_compile.add_argument("--preset", default="monograph", choices=BUILTIN_PRESET_NAMES)
     p_compile.add_argument("--contract", help="Custom StyleContract JSON/YAML path.")
     p_compile.add_argument("--reference-doc", help="Custom reference .docx path.")
@@ -216,11 +293,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rem = sub.add_parser("remediate", help="Losslessly remediate an existing .docx to match a StyleContract.")
     p_rem.add_argument("input", help="Existing .docx to remediate.")
-    p_rem.add_argument("-o", "--output", required=True, help="Output .docx path.")
-    p_rem.add_argument("--preset", default="monograph", choices=BUILTIN_PRESET_NAMES)
+    p_rem.add_argument("-o", "--output", help="Output .docx path (defaults to <input>.remediated.docx or .redline.docx).")
+    p_rem.add_argument("--preset", default=None, choices=BUILTIN_PRESET_NAMES, help="Style preset (defaults to monograph, or source layout under --no-monochrome/--surgical).")
     p_rem.add_argument("--contract", help="Custom StyleContract JSON/YAML path.")
     p_rem.add_argument("--redline", action="store_true", help="Emit Word Tracked Changes (w:ins/w:del/*PrChange).")
     p_rem.add_argument("--author", default="memo-docx", help="Author name for --redline revisions.")
+    p_rem.add_argument("--surgical", action="store_true", help="Convert pasted LaTeX and **bold**/*italic* Markdown only, leaving styles, margins, colors, headings, and tables untouched.")
     p_rem.add_argument("--no-latex", action="store_true", help="Skip raw LaTeX-to-OMML conversion.")
     p_rem.add_argument("--no-tables", action="store_true", help="Skip Booktabs table normalization.")
     p_rem.add_argument("--no-headings", action="store_true", help="Skip pseudo-heading promotion.")
@@ -234,6 +312,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_qa.add_argument("--preset", default="monograph", choices=BUILTIN_PRESET_NAMES)
     p_qa.add_argument("--contract", help="Custom StyleContract JSON/YAML path.")
     p_qa.add_argument("--original", help="Original .docx before remediation to verify lossless preservation.")
+    p_qa.add_argument("--surgical", action="store_true", help="Validate OPC, OMML, stray Markdown, fields, and lossless preservation only.")
+    p_qa.add_argument("--no-latex", action="store_true", help="Disable TEXT_ZERO_STRAY_MARKDOWN rule.")
+    p_qa.add_argument("--no-tables", action="store_true", help="Disable BOOKTABS_RULES and BOOKTABS_WIDTH_EXACT rules.")
+    p_qa.add_argument("--no-headings", action="store_true", help="Disable STYLE_REAL_HEADINGS rule.")
+    p_qa.add_argument("--no-monochrome", action="store_true", help="Disable pure-monochrome color and shading checks.")
     p_qa.add_argument("--strict", action="store_true", help="Treat warnings as failures.")
     p_qa.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_qa.set_defaults(func=_cmd_qa)
@@ -267,7 +350,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_ext.set_defaults(func=_cmd_extract_template)
 
+    p_hash = sub.add_parser("hash", help="Generate a SHA-256 hashes.json manifest for CSV or data artifacts.")
+    p_hash.add_argument("paths", nargs="+", help="CSV file(s) or directory(ies) to hash.")
+    p_hash.add_argument("-o", "--output", help="Optional path to write hashes.json.")
+    p_hash.add_argument("--base-dir", help="Base directory for relative keys (defaults to output file's directory or CWD).")
+    p_hash.add_argument("--prefix-len", type=int, default=16, help="Hex digest prefix length (8 to 64, default 16).")
+    p_hash.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_hash.set_defaults(func=_cmd_hash)
+
+    p_init = sub.add_parser("init", help="Scaffold a ready-to-compile memo project with CSV data, figure, and SHA-256 manifest.")
+    p_init.add_argument("directory", nargs="?", default="memo-starter", help="Target directory to scaffold.")
+    p_init.add_argument("--template", default="research", choices=("research", "incident"), help="Starter template variant.")
+    p_init.add_argument("--force", action="store_true", help="Overwrite existing memo.md if present.")
+    p_init.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_init.set_defaults(func=_cmd_init)
+
+    p_sk = sub.add_parser("install-skill", help="Install the memo-docx Agent Skill (SKILL.md + references) into your agent workspace.")
+    p_sk.add_argument("--target", default="agents", choices=tuple(SKILL_TARGETS), help="Agent ecosystem folder convention.")
+    p_sk.add_argument("--global", dest="global_install", action="store_true", help="Install into user home (~/.agents or ~/.claude) instead of CWD.")
+    p_sk.add_argument("-o", "--dest", help="Explicit destination directory override.")
+    p_sk.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_sk.set_defaults(func=_cmd_install_skill)
+
     p_bp = sub.add_parser("build-presets", help="Regenerate built-in preset reference .docx files from JSON contracts.")
+    p_bp.add_argument("-o", "--output-dir", help="Optional output directory (defaults to package presets dir).")
     p_bp.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_bp.set_defaults(func=_cmd_build_presets)
 
@@ -279,15 +385,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8")
+            except Exception:
+                pass
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
     except QaValidationError as exc:
+        hints = qa_recovery_hints(exc.report)
         if getattr(args, "json", False):
-            print(exc.report.to_json())
+            payload = exc.report.to_dict()
+            if hints:
+                payload["hints"] = hints
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
             print(str(exc), file=sys.stderr)
+            for h in hints:
+                print(f"hint: {h}", file=sys.stderr)
         return 2
     except Exception as exc:
         if getattr(args, "json", False):

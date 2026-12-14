@@ -19,7 +19,7 @@ from memo_docx.models import RenderReport, StyleContract, VisualDiffReport
 BLANK_INK_RATIO_THRESHOLD = 0.0005
 BLANK_DARK_PIXEL_LIMIT = 240
 MARGIN_DARK_PIXEL_LIMIT = 220
-MARGIN_OUTER_FRACTION = 0.45
+MARGIN_OUTER_FRACTION = 0.90
 MARGIN_MIN_DARK_PIXELS = 4
 PAGE_NUM_RE = re.compile(r"(\d+)\.png$", re.IGNORECASE)
 
@@ -303,21 +303,27 @@ def inspect_rendered_pages(
 
     for page_num, png_path in enumerate(page_pngs, start=1):
         with Image.open(png_path) as raw_img:
-            gray = raw_img.convert("L")
+            if raw_img.mode in ("RGBA", "LA") or "transparency" in raw_img.info:
+                rgba = raw_img.convert("RGBA")
+                white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+                gray = Image.alpha_composite(white_bg, rgba).convert("L")
+            else:
+                gray = raw_img.convert("L")
             w, h = gray.size
             total_pixels = w * h
             if total_pixels == 0:
                 blank_pages.append(page_num)
                 continue
 
-            full_hist = gray.histogram()
-            ink_pixels = sum(full_hist[:BLANK_DARK_PIXEL_LIMIT])
-            if (ink_pixels / total_pixels) < BLANK_INK_RATIO_THRESHOLD:
+            y_start = int(h * (pg.top_margin_cm / pg.height_cm))
+            y_end = h - int(h * (pg.bottom_margin_cm / pg.height_cm))
+            body_band = gray.crop((0, y_start, w, y_end)) if y_end > y_start else gray
+            body_pixels = max(body_band.size[0] * body_band.size[1], 1)
+            body_ink = sum(body_band.histogram()[:BLANK_DARK_PIXEL_LIMIT])
+            if (body_ink / body_pixels) < BLANK_INK_RATIO_THRESHOLD:
                 blank_pages.append(page_num)
                 continue
 
-            y_start = int(h * (pg.top_margin_cm / pg.height_cm))
-            y_end = h - int(h * (pg.bottom_margin_cm / pg.height_cm))
             left_w = int(w * (pg.left_margin_cm / pg.width_cm) * MARGIN_OUTER_FRACTION)
             right_w = int(w * (pg.right_margin_cm / pg.width_cm) * MARGIN_OUTER_FRACTION)
 
@@ -329,7 +335,7 @@ def inspect_rendered_pages(
                 dark_left = sum(left_strip.histogram()[:MARGIN_DARK_PIXEL_LIMIT])
                 if dark_left >= MARGIN_MIN_DARK_PIXELS:
                     margin_warnings.append(
-                        f"Page {page_num}: left margin overflow ({dark_left} dark pixels in outer 45% strip)."
+                        f"Page {page_num}: left margin overflow ({dark_left} dark pixels in outer {int(MARGIN_OUTER_FRACTION * 100)}% strip)."
                     )
 
             if right_w > 0:
@@ -337,7 +343,7 @@ def inspect_rendered_pages(
                 dark_right = sum(right_strip.histogram()[:MARGIN_DARK_PIXEL_LIMIT])
                 if dark_right >= MARGIN_MIN_DARK_PIXELS:
                     margin_warnings.append(
-                        f"Page {page_num}: right margin overflow ({dark_right} dark pixels in outer 45% strip)."
+                        f"Page {page_num}: right margin overflow ({dark_right} dark pixels in outer {int(MARGIN_OUTER_FRACTION * 100)}% strip)."
                     )
 
     return margin_warnings, blank_pages

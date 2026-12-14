@@ -22,15 +22,32 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "hatchling>=1.25.0",
     "pytest>=8.3.0",
     "ruff>=0.8.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Cyber-Marty/memo-docx"
+Repository = "https://github.com/Cyber-Marty/memo-docx"
 
 [project.scripts]
 memo-docx = "memo_docx.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["memo_docx"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "memo_docx/**",
+    "references/**",
+    "scripts/**",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
+    "SKILL.md",
+    "pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -47,3 +64,4 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 "scripts/*.py" = ["E402"]
 "demo-compendium/*.py" = ["E402"]
+"examples/*.py" = ["E402"]

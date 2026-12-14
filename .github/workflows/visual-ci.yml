@@ -45,6 +45,12 @@ jobs:
       - name: Run pytest suite
         run: pytest
 
+      - name: Verify non-editable wheel install in isolated venv
+        run: |
+          python -m venv /tmp/wheel-check
+          /tmp/wheel-check/bin/pip install .
+          /tmp/wheel-check/bin/memo-docx doctor --json
+
       - name: Run EN and ZH demo compendiums with visual diffs
         run: python demo-compendium/run_demos.py --render --out-dir ci-artifacts/visual
 

@@ -28,13 +28,15 @@ from memo_docx.ooxml import (
     wq,
 )
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-ASSETS_DIR = REPO_ROOT / "assets"
+PACKAGE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = PACKAGE_DIR.parent
+ASSETS_DIR = PACKAGE_DIR / "assets"
 PRESETS_DIR = ASSETS_DIR / "presets"
 CSL_DIR = ASSETS_DIR / "csl"
 FILTERS_DIR = ASSETS_DIR / "filters"
 
 BUILTIN_PRESET_NAMES = ("monograph", "brief")
+_FALLBACK_PRESET_CACHE: dict[str, Path] = {}
 
 
 def list_presets() -> tuple[str, ...]:
@@ -53,10 +55,17 @@ def load_contract(preset: str = "monograph", contract_path: Path | None = None) 
 
 def get_reference_docx_path(preset: str = "monograph") -> Path:
     path = PRESETS_DIR / f"{preset}.docx"
-    if not path.exists():
-        contract = load_contract(preset)
-        build_reference_docx(contract, path)
-    return path
+    if path.is_file():
+        return path
+    cached = _FALLBACK_PRESET_CACHE.get(preset)
+    if cached is not None and cached.is_file():
+        return cached
+    contract = load_contract(preset)
+    cache_dir = Path(tempfile.mkdtemp(prefix="memo_docx_preset_"))
+    fallback = cache_dir / f"{preset}.docx"
+    build_reference_docx(contract, fallback)
+    _FALLBACK_PRESET_CACHE[preset] = fallback
+    return fallback
 
 
 def build_reference_docx(
@@ -151,11 +160,13 @@ def build_reference_docx(
     return output_path
 
 
-def rebuild_all_preset_reference_docs() -> list[Path]:
+def rebuild_all_preset_reference_docs(output_dir: Path | None = None) -> list[Path]:
+    target_dir = Path(output_dir) if output_dir is not None else PRESETS_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
     outputs: list[Path] = []
     for name in BUILTIN_PRESET_NAMES:
         contract = load_contract(name)
-        out = PRESETS_DIR / f"{name}.docx"
+        out = target_dir / f"{name}.docx"
         build_reference_docx(contract, out)
         outputs.append(out)
     return outputs

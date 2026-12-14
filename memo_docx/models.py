@@ -73,6 +73,7 @@ class HeadingSpec:
     space_after_pt: float = 4.0
     line_spacing: float = 1.2
     bottom_border_eighth_pt: int | None = None
+    color_hex: str | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,11 @@ class StyleContract:
         if len(self.text_color_hex) != 6:
             raise ValueError(f"text_color_hex must be 6 hex digits, got {self.text_color_hex!r}")
         int(self.text_color_hex, 16)
+        for hspec in (self.h1, self.h2, self.h3):
+            if hspec.color_hex is not None:
+                if len(hspec.color_hex) != 6:
+                    raise ValueError(f"Heading color_hex must be 6 hex digits, got {hspec.color_hex!r}")
+                int(hspec.color_hex, 16)
         if self.body_size_pt <= 0:
             raise ValueError("body_size_pt must be positive")
         if self.equation_num_width_cm <= 0 or self.equation_num_width_cm >= self.page.content_width_cm:
@@ -263,4 +269,6 @@ class RemediateOptions:
     normalize_tables: bool = True
     normalize_headings: bool = True
     enforce_monochrome: bool = True
+    surgical: bool = False
+    preserve_source_layout: bool = False
     run_qa: bool = True
