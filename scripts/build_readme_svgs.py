@@ -21,6 +21,10 @@ FONT_MONO_CJK = (
     "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, "
     "'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif"
 )
+HERO_WORDMARK_FONT_SIZE = 44
+HERO_WORDMARK_LETTER_SPACING = -1.6
+HERO_WORDMARK_WIDTH = 247.2
+LEGACY_SVG_GLOBS: tuple[str, ...] = ("agent-dock-*.svg", "bento-*.svg")
 
 
 @dataclass(frozen=True)
@@ -84,7 +88,6 @@ THEMES: dict[str, ThemePalette] = {
     ),
 }
 
-# MIT-licensed brand vectors embedded directly so this generator stays 100% self-contained.
 BRAND_ICONS: dict[str, BrandIcon] = {
     "claude_code": BrandIcon(
         key="claude_code",
@@ -240,13 +243,10 @@ def build_hero_svg(lang: str, mode: str) -> str:
     t = THEMES[mode]
     f_mono = FONT_MONO_EN if lang == "en" else FONT_MONO_CJK
 
-    # Symmetrically centered horizontal lockup inside 640x112 canvas:
-    # emblem_w (42) + gap (18) + wordmark_w (~247.2 at 44px 800w -1.6ls) = 307.2 -> half = 153.6
     w, h = 640, 112
     emblem_w, emblem_h = 42.0, 52.0
     gap = 18.0
-    wordmark_w = 247.2
-    lockup_x = (w - (emblem_w + gap + wordmark_w)) / 2.0
+    lockup_x = (w - (emblem_w + gap + HERO_WORDMARK_WIDTH)) / 2.0
     emblem_y = 14.0
     fold = 13.0
     wm_x = lockup_x + emblem_w + gap
@@ -278,8 +278,8 @@ def build_hero_svg(lang: str, mode: str) -> str:
         f'stroke="{t.red}" stroke-width="2.2" stroke-linecap="round"/>\n'
         f'  <line x1="{line_x1:.1f}" y1="53" x2="{line_x2:.1f}" y2="53" '
         f'stroke="{t.accent}" stroke-width="2.4" stroke-linecap="round"/>\n'
-        f'  <text x="{wm_x:.1f}" y="53" font-family="{FONT_SANS}" font-size="44" '
-        f'font-weight="800" letter-spacing="-1.6" fill="{t.fg}">memo-docx</text>\n'
+        f'  <text x="{wm_x:.1f}" y="53" font-family="{FONT_SANS}" font-size="{HERO_WORDMARK_FONT_SIZE}" '
+        f'font-weight="800" letter-spacing="{HERO_WORDMARK_LETTER_SPACING}" fill="{t.fg}">memo-docx</text>\n'
         f'  <text x="{w / 2:.1f}" y="94" text-anchor="middle" font-family="{f_mono}" '
         f'font-size="{sub_size}" font-weight="600" letter-spacing="{sub_ls}" '
         f'fill="{t.sub}">{_esc(subtitle)}</text>\n'
@@ -344,11 +344,14 @@ def build_works_with_svg(lang: str, mode: str) -> str:
     )
 
 
-def main() -> int:
-    # Remove any legacy SVGs that should no longer be shipped.
-    for pattern in ("agent-dock-*.svg", "bento-*.svg"):
+def _remove_legacy_svgs() -> None:
+    for pattern in LEGACY_SVG_GLOBS:
         for stale in UI_DIR.glob(pattern):
             stale.unlink()
+
+
+def main() -> int:
+    _remove_legacy_svgs()
 
     for lang in ("en", "zh"):
         for mode in ("dark", "light"):

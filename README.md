@@ -128,6 +128,8 @@ memo-docx qa examples/01-ai-draft-rescue/messy_ai_draft.docx --strict --json
   "stats": { "paragraphs": 7, "headings": 0, "errors": 6, "warnings": 0 },
   "hints": [
     "[STYLE_REAL_HEADINGS] Use real Heading 1-3 styles in Markdown/Word, or pass --no-headings on remediate to preserve manual heading sizes.",
+    "[STYLE_DIRECT_FMT_RATIO] Move repeated inline font/size overrides into named paragraph styles, or run 'memo-docx remediate' to clean them.",
+    "[MONOCHROME_ZERO_SHD] Pass --no-monochrome on remediate to keep background fills and highlights, or extract a non-monochrome contract.",
     "[MONOCHROME_ALL_BLACK] Pass --no-monochrome on remediate to keep document colors, or run 'memo-docx extract-template exemplar.docx -o tpl' to derive a color-preserving contract.",
     "[TEXT_ZERO_STRAY_MARKDOWN] Check for unmatched $/$$/** tokens or unsupported LaTeX macros (or pass --no-latex on remediate).",
     "[BOOKTABS_RULES] Pass --no-tables on remediate to preserve custom table borders, or normalize tables to Booktabs."
@@ -146,7 +148,7 @@ memo-docx remediate draft.docx --redline -o draft_redlined.docx
 memo-docx remediate board_update.docx --surgical --redline -o board_redlined.docx
 ```
 
-Pass `--surgical` to convert pasted `**bold**` and `$...$` math only while keeping existing styles, page margins, colors, headings, and tables unchanged.
+Pass `--surgical` to convert only pasted `**bold**` and `$...$` math while keeping existing styles, page margins, colors, headings, and tables unchanged.
 
 ### 2. Scaffold and compile Markdown with CSV and BibTeX
 
@@ -199,7 +201,7 @@ Files to inspect in Word:
 | Word Tracked Changes | Native `w:ins` and `w:del` via `--redline` | Manual XML construction | Unsupported | PDF diff only |
 | Navigation Pane outline | `Title` stays out of `Heading 1-3` | Often flat bold `Normal` text | `Title` enters outline | PDF bookmarks only |
 | CSV data integrity | SHA-256 verified inline and table binding | LLM copies digits by hand | Manual copy and paste | External scripts |
-| Math and currency safety | Native Cambria OMML, keeping `$128/hr` and `0.004**` safe | Raw `$...$` or regex collisions | Compile only | Native math, no `.docx` |
+| Math and currency safety | Native Cambria OMML with literal `$128/hr` and `0.004**` | Raw `$...$` or regex collisions | Compile only | Native math, no `.docx` |
 | Delivery quality gate | 15 OOXML checks with JSON repair hints | Visual spot check | None | Compiler log only |
 
 <details>

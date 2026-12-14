@@ -480,8 +480,11 @@ def test_all_11_agent_skill_targets_auto_detect_zh_init_and_ui_svgs(tmp_path: Pa
 
     for readme_name in ("README.md", "README.zh-CN.md"):
         readme_text = (REPO_ROOT / readme_name).read_text(encoding="utf-8")
-        refs = re.findall(r"(?:docs/ui/[A-Za-z0-9._/-]+\.svg|examples/[A-Za-z0-9._/-]*)", readme_text)
-        assert refs, f"No docs/ui or examples references found in {readme_name}"
+        refs = re.findall(
+            r"(?:docs/ui/[A-Za-z0-9._/-]+\.svg|docs/images/[A-Za-z0-9._/-]+\.png|examples/[A-Za-z0-9._/-]*)",
+            readme_text,
+        )
+        assert refs, f"No docs/ui, docs/images, or examples references found in {readme_name}"
         for rel in refs:
             target = REPO_ROOT / rel
             if rel.endswith("/"):

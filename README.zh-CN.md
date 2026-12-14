@@ -128,6 +128,8 @@ memo-docx qa examples/01-ai-draft-rescue/messy_ai_draft.docx --strict --json
   "stats": { "paragraphs": 7, "headings": 0, "errors": 6, "warnings": 0 },
   "hints": [
     "[STYLE_REAL_HEADINGS] Use real Heading 1-3 styles in Markdown/Word, or pass --no-headings on remediate to preserve manual heading sizes.",
+    "[STYLE_DIRECT_FMT_RATIO] Move repeated inline font/size overrides into named paragraph styles, or run 'memo-docx remediate' to clean them.",
+    "[MONOCHROME_ZERO_SHD] Pass --no-monochrome on remediate to keep background fills and highlights, or extract a non-monochrome contract.",
     "[MONOCHROME_ALL_BLACK] Pass --no-monochrome on remediate to keep document colors, or run 'memo-docx extract-template exemplar.docx -o tpl' to derive a color-preserving contract.",
     "[TEXT_ZERO_STRAY_MARKDOWN] Check for unmatched $/$$/** tokens or unsupported LaTeX macros (or pass --no-latex on remediate).",
     "[BOOKTABS_RULES] Pass --no-tables on remediate to preserve custom table borders, or normalize tables to Booktabs."
